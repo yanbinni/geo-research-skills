@@ -806,6 +806,9 @@ def dedupe(recs):
         nt = norm_title(r.get("title"))
         hit = None
         for f in final:
+            # DOI-only placeholder titles must not trigger title-based deduplication.
+            if "(OpenCitations 仅提供 DOI)" in (r.get("title"), f.get("title")):
+                continue
             ft = norm_title(f.get("title"))
             if not nt or not ft:
                 continue

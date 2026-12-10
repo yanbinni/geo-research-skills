@@ -23,13 +23,16 @@ import sqlite3
 import sys
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta
 from xml.etree import ElementTree as ET
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
+OPENCITATIONS_DOI_ONLY = "(OpenCitations 仅提供 DOI)"
+HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0002fa1f\U00030000-\U000323af]")
 
 HOME = os.path.expanduser("~")
 SKILL_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -142,11 +145,29 @@ def norm_doi(v):
     return v.strip().rstrip(".")
 
 
+def han_title_key(title):
+    # Ignore layout next to Han characters. Keep separators inside other tokens
+    # so a resolution of "1.5" cannot match "15" in a mixed-script title.
+    key = []
+    separators = ""
+    for char in title:
+        if char.isspace() or unicodedata.category(char).startswith("P"):
+            separators += char
+            continue
+        if key and not (HAN.fullmatch(key[-1]) or HAN.fullmatch(char)):
+            key.append(separators)
+        key.append(char)
+        separators = ""
+    return "".join(key)
+
+
 def norm_title(v):
-    if not v:
+    if not v or str(v).strip() == OPENCITATIONS_DOI_ONLY:
         return ""
     v = str(v).lower()
     v = re.sub(r"<[^>]+>", " ", v)
+    if HAN.search(v):
+        return han_title_key(v)
     v = re.sub(r"[^a-z0-9\u4e00-\u9fff ]+", " ", v)
     return re.sub(r"\s+", " ", v).strip()
 
@@ -765,6 +786,8 @@ def type_rank(t):
 
 
 def merge_into(dst, src):
+    if dst["title"].strip() == OPENCITATIONS_DOI_ONLY:
+        dst["title"] = src["title"]
     if not dst.get("abstract") and src.get("abstract"):
         dst["abstract"] = src["abstract"]
     if not dst.get("doi") and src.get("doi"):
@@ -793,6 +816,8 @@ def dedupe(recs):
     for r in recs:
         if not (r.get("title") or "").strip():
             continue
+        if r.get("doi"):
+            r["doi"] = norm_doi(r["doi"])
         d = r.get("doi")
         if d and d in by_doi:
             merge_into(by_doi[d], r)
@@ -802,17 +827,24 @@ def dedupe(recs):
         out.append(r)
 
     final = []
+    candidates = []
     for r in out:
         nt = norm_title(r.get("title"))
+        if not nt:
+            final.append(r)
+            continue
         hit = None
-        for f in final:
-            # DOI-only placeholder titles must not trigger title-based deduplication.
-            if "(OpenCitations 仅提供 DOI)" in (r.get("title"), f.get("title")):
-                continue
-            ft = norm_title(f.get("title"))
-            if not nt or not ft:
+        for ft, f in candidates:
+            # The DOI pass has already combined equal identifiers.
+            if r.get("doi") and f.get("doi"):
                 continue
             if r.get("year") and f.get("year") and abs(int(r["year"]) - int(f["year"])) > 1:
+                continue
+            if nt == ft:
+                hit = f
+                break
+            # A single Han character may distinguish study areas or outcomes.
+            if HAN.search(nt) or HAN.search(ft):
                 continue
             if difflib.SequenceMatcher(None, nt[:130], ft[:130]).ratio() >= 0.92:
                 hit = f
@@ -821,6 +853,7 @@ def dedupe(recs):
             merge_into(hit, r)
         else:
             final.append(r)
+            candidates.append((nt, r))
     return final
 
 
@@ -1228,7 +1261,7 @@ def cmd_expand(args, cfg):
                     other = norm_doi(other)
                     if not other or other == doi:
                         continue
-                    bucket.append(mkrec(doi=other, title="(OpenCitations 仅提供 DOI)",
+                    bucket.append(mkrec(doi=other, title=OPENCITATIONS_DOI_ONLY,
                                         source=["opencitations"]))
             except Exception as e:
                 eprint("[warn] OpenCitations %s 失败: %s" % (direction, e))

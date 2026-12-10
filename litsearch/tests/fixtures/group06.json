@@ -1,0 +1,30 @@
+{
+  "records": [
+    {
+      "doi": "10.3390/su17125597",
+      "title": "Spatial Sustainability of Agricultural Rural Settlements: An Analysis of Rural Spatial Patterns and Influencing Factors in Three Northeastern Provinces of China",
+      "year": 2025,
+      "venue": "Sustainability",
+      "source": [
+        "openalex"
+      ],
+      "oa": {
+        "is_oa": true,
+        "status": "gold",
+        "url": ""
+      },
+      "sid": "https://openalex.org/S10134376"
+    },
+    {
+      "doi": "10.1002/fes3.482",
+      "title": "Assessing the impacts of rural residential land and cropland transition on agricultural production in Northeast China",
+      "year": 2023,
+      "venue": "Food and Energy Security",
+      "source": [
+        "crossref"
+      ],
+      "oa": null,
+      "sid": ""
+    }
+  ]
+}

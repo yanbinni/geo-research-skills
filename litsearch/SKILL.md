@@ -45,6 +45,8 @@ description: 多源英文学术文献检索工具（本地 CLI，零依赖）。
 
 ### 2. 第一轮：期刊 + 预印本
 
+**Google Scholar 必检规则。** 若本机已配置 SerpAPI 或 SearchApi，且本月剩余额度充足，除非用户明确排除该来源，否则必须对至少 2 组核心检索式启用 `google_scholar`（通常选 2–3 组），不得擅自以节省额度为由完全跳过。默认 `search` 已包含该来源，手动指定 `--sources` 时须在这些检索式的来源列表中保留 `google_scholar`。若未启用或请求失败，在来源状态表中说明原因。
+
 ```powershell
 python litsearch.py search "<关键词>" --since 2018 --max 25 --limit-out 30 --abstracts 3
 ```

@@ -1,0 +1,12 @@
+{
+  "machine": "worker",
+  "environment": null,
+  "normal_model": null,
+  "high_model": null,
+  "poll_minutes": 30,
+  "context_priority": "stability",
+  "autonomy": "B",
+  "transfer": "file_package",
+  "sidebar_section": null,
+  "notify": "dot_chat"
+}

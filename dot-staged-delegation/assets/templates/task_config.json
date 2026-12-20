@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "workspace": "example",
+  "machine": "worker",
+  "run_id": "demo_01",
+  "mode": "execute",
+  "independent": false,
+  "poll_minutes": 30,
+  "email": {"on_finish": false, "on_alert": false},
+  "max_extra": 0,
+  "stop": "SET_ISO_TIME_WITH_OFFSET",
+  "heavy_stop": null,
+  "close": null,
+  "base_snapshot": null,
+  "inputs": [
+    "source"
+  ],
+  "create": [
+    "outputs/demo_01"
+  ],
+  "edit": [],
+  "protect": [],
+  "stages": [
+    {
+      "id": "S01",
+      "batch": "B01",
+      "depends": [],
+      "priority": "required",
+      "tier": "normal",
+      "autonomy": "B",
+      "review": false,
+      "minutes": 10,
+      "heavy": false,
+      "outputs": [
+        "outputs/demo_01/result.csv"
+      ],
+      "checks": [
+        "readable",
+        "row_count"
+      ]
+    }
+  ]
+}

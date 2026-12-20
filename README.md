@@ -1,13 +1,14 @@
 # geo-research-skills
 
-面向地理、遥感与学术科研工作流的个人 Codex Skills 集合（涵盖英文多源文献检索与出版级地学科研制图）。
+面向地理、遥感与学术科研工作流的个人 Agent Skills 集合（以 Codex 为主力环境，当前已上线英文多源文献检索、出版级地学科研制图与单机/跨机多阶段持续委派三项技能；其余科研全流程技能仍在本地实测与迭代中，后续陆续同步）。
 
 ## 技能总览
 
-| 技能 | 目录 | 定位 |
-| --- | --- | --- |
-| **litsearch** | [litsearch](litsearch/) | 多源英文学术文献检索、去重汇总与基于摘要的相关性分级 |
-| **geo-scientific-figures** | [geo-scientific-figures](geo-scientific-figures/) | 地理、遥感与地球科学出版级 Python 静态制图（地图 + 统计 + 复合图） |
+| 技能 | 目录 | 定位 | 当前状态 |
+| --- | --- | --- | --- |
+| **litsearch** | [litsearch](litsearch/) | 多源英文学术文献检索、去重汇总与基于摘要的相关性分级 | ✅ 常用稳定 |
+| **geo-scientific-figures** | [geo-scientific-figures](geo-scientific-figures/) | 地理、遥感与地球科学出版级 Python 静态制图（地图 + 统计 + 复合图） | ✅ 常用稳定 |
+| **dot-staged-delegation** | [dot-staged-delegation](dot-staged-delegation/) | 单机/跨机多阶段持续委派与 dot 巡检接力（工作区盘点、三类文件包交接、有界自治探索、独立复核与断点恢复） | 🆕 试用期（v1.0.1 已过离线测试与首次双端实战） |
 
 ## 技能简介
 
@@ -30,6 +31,19 @@
 - **可复现随图脚本**：每次出图均在图件同目录保存可独立重跑的 `.py` 脚本，并在顶部集中标注中文可调参数区（字号、配色、范围、间距等），方便自行快速微调。
 - **详细说明**：见 [geo-scientific-figures/SKILL.md](geo-scientific-figures/SKILL.md)。
 
+### 3. [dot-staged-delegation](dot-staged-delegation/) — 多阶段持续委派与巡检接力
+
+*状态：🆕 试用期（v1.0.1），已完成离线黑盒测试与首次双端跨会话实战验收，有待在更多真实过夜与探索任务中继续打磨。*
+
+面向单机或跨设备长任务（科研探索、数据工程、批处理、软件优化等）的无人值守多阶段委派编排技能；普通科研讨论、即时编码或一般文件整理无需启用。
+
+- **自然对话进入 + 先确认再出包**：根据当前步骤自动进入盘点、规划、执行、验收或迁回流程；正式派发前先展示简短确认页，锁定交付目标、写入范围、授权例外、时间红线与通知渠道，再生成任务书与双端启动文本。个人偏好、收件地址与凭据均独立保存在本机外部，不写入 Skill 本体、任务包或交接包。
+- **单双端统一流程与三类校验包**：单机本地直跑免压缩；双端协作通过带格式版本与 SHA-256 校验的 `WORKSPACE_PROFILE.zip`、`TASK_PACKAGE.zip`、`HANDOVER.zip`（以及按需分包的业务资源包）交接，管理档案统一隔离于 `delegation/runs/<run_id>/`，不擅自重排或覆盖既有资产。
+- **零第三方依赖的状态机 CLI 与机械化 dot 调度**：配套仅需 Python 3.9+ 标准库的 [scripts/delegate.py](dot-staged-delegation/scripts/delegate.py)（`profile`、`unpack`、`draft`、`plan`、`init`、`claim`、`beat`、`run`、`verify`、`issue`、`recover`、`extend`、`handover`、`deliver` 等 16 个子命令），以独占执行锁防重复写入，输出原子更新的 `STATUS.json`、`PROGRESS.md`（≤80 行）与 `heartbeat.log`；**执行端独立脚本写状态，dot 只读并严格执行六种动作**（`wait` / `dispatch_next` / `resume` / `escalate` / `pause_human` / `finish`）。
+- **B/C 分级自治、三类验收与负结果保护**：默认串行、**B 平衡型**（工程自修 + 预授权备选），按需对指定阶段开放 **C 探索型**（在基线、预算与核心约束内通过 `extend` 动态追加可选试验）；验收显式区分完整性与正确性、质量与合理性、不可突破约束，高影响修订强制写入 `decisions/` 五要素留痕，支持关键阶段另开新对话做只读独立复核，并把执行完成、验收通过、结果方向（支持如实交付 `negative_result`）与是否达成预期目标分开记录。
+- **v1.0.1 巡检异常处理与时间红线**：支持带明确时区的 `heavy_stop` / `stop` / `close` 截止控制与断线容错；建排程前先确认完成与异常邮件通知，运行中追加通知尽量独立处理不惊动原排程，并将**调度端跳检/触发冲突、执行端确认失联、阶段执行故障**三层解耦（跳检不计离线，不消耗重试预算）。
+- **详细说明与测试**：见 [dot-staged-delegation/SKILL.md](dot-staged-delegation/SKILL.md)、`references/` 下 [规划与授权](dot-staged-delegation/references/planning.md)、[执行与调度](dot-staged-delegation/references/execution.md)、[验收与探索](dot-staged-delegation/references/validation.md)、[工作区与文件交接](dot-staged-delegation/references/transfer.md)，以及根目录离线黑盒测试脚本 [check_dot_delegation.py](check_dot_delegation.py)。
+
 ## 快速安装
 
 ### 安装 `litsearch`
@@ -46,7 +60,20 @@
 
 > 请从 https://github.com/yanbinni/geo-research-skills 的 `geo-scientific-figures` 子目录安装技能。安装后请运行 `python scripts/geo_fig_kit.py doctor` 检查本机 Python 地理依赖与中英文字体。
 
+### 安装 `dot-staged-delegation`
+
+把下面这句话发给 Codex：
+
+> 请从 https://github.com/yanbinni/geo-research-skills 的 `dot-staged-delegation` 子目录安装技能。安装后请运行 `python -B scripts/delegate.py --help` 确认本机 Python 3.9+ 标准库 CLI 可用。
+
+如需在本地克隆整个仓库后运行全量离线黑盒回归测试（仅需 Python 3.9+ 标准库，所有产物自动留在临时目录）：
+
+```bash
+python -B check_dot_delegation.py
+```
+
 ## 演进说明、致谢与许可
 
+- **技能演进**：本仓库在既有 `litsearch` 与 `geo-scientific-figures` 基础上，现已新增 `dot-staged-delegation`（v1.0.1）以支持单机与跨机多阶段无人值守任务编排；其余覆盖科研思考、文献选读、地理数据核验与学术写作的技能目前在本地实测优化中，成熟后陆续同步。
 - **历史版本致谢**：本仓库早期曾包含一个基于 [ChenLiu-1996/figures4papers](https://github.com/ChenLiu-1996/figures4papers) 改写的科研制图技能备份（原 `scientific-figure-making`），特此向原作者致谢。现已针对地理与遥感领域全面独立重构为 [geo-scientific-figures](geo-scientific-figures/)，并已将旧版归档目录移除。
 - **开源许可**：本仓库采用 [MIT License](LICENSE)。

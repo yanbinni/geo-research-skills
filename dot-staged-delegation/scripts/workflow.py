@@ -1,5 +1,6 @@
 """Serial stage scheduler. No remote APIs or implicit execution of task attachments."""
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -29,6 +30,32 @@ def email_policy(c):
     return f"完成邮件{finish}，异常邮件{alert}。"
 
 
+def access_summary(stage, stop):
+    """Validate the declared scope, never infer permission from a plan."""
+    mode = stage.get("access", "unknown")
+    require(mode in ("unknown", "local", "public", "disclose"), "未知访问类型")
+    require(type(stage.get("attended", False)) is bool, "attended 必须为布尔值")
+    if mode != "disclose":
+        require("disclosure" not in stage, "外发范围须搭配 disclose")
+        return {"unknown":"待核实", "local":"本地", "public":"公开查询"}[mode]
+    x = stage.get("disclosure")
+    require(isinstance(x, dict) and set(x) == {"host","fields","limit","unit","purpose","until"},
+            "请列明外发接收域名、字段、数量上限、单位、用途和截止时间")
+    require(all(isinstance(x[k], str) and x[k].strip() and x[k].isprintable()
+                and "{{" not in x[k] for k in x if k != "limit"), "外发范围须为已填写的单行文本")
+    label = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    require(len(x["host"]) <= 253 and re.fullmatch(rf"(?:{label}\.)+{label}", x["host"]),
+            "接收方须为单一完整域名")
+    require(type(x["limit"]) is int and x["limit"] > 0 and moment(x["until"]) <= moment(stop),
+            "外发数量须为正整数且授权截止不能晚于停派线")
+    return (f'{x["host"]}，{x["fields"]}，最多 {x["limit"]} {x["unit"]}，'
+            f'用于{x["purpose"]}，截至 {x["until"]}')
+
+
+def needs_attention(stage):
+    return stage.get("attended", False) or stage.get("access","unknown") in ("disclose","unknown")
+
+
 def validate(c):
     require(c["version"] == VERSION, "不兼容的计划版本")
     email_policy(c)
@@ -53,6 +80,7 @@ def validate(c):
     stages, batches, outputs = set(), set(), set()
     previous = None
     for s in c["stages"]:
+        access_summary(s, c["stop"])
         sid, batch = identifier(s["id"]), identifier(s["batch"])
         require(sid not in stages and set(s["depends"]) <= stages, "阶段重复或依赖未排在前面")
         require(s["autonomy"] in ("B","C") and s["tier"] in ("normal","high")
@@ -78,7 +106,7 @@ def validate(c):
     return c
 
 
-def prepare(plan, confirmed, dest=None):
+def prepare(plan, confirmed, dest=None, target_root=None, target_package=None, manual=False):
     require(confirmed, "先展示确认页并由用户确认")
     c = validate(read(plan/"task_config.json"))
     spec = (plan/"TASK_SPEC.md").read_text(encoding="utf-8-sig")
@@ -100,9 +128,34 @@ def prepare(plan, confirmed, dest=None):
     ident = {k:c[k] for k in ("run_id","workspace","machine")}
     ident["plan_sha256"] = digest(files["task_config.json"])
     ident["spec_sha256"] = digest(files["TASK_SPEC.md"])
-    if dest:
-        return pack(dest, "task", ident, files)
-    return ident
+    require(not target_package or dest, "指定接收包路径时须同时生成 ZIP")
+    result = pack(dest, "task", ident, files) if dest else ident
+    # Bind the final archive digest outside the archive to avoid self-reference.
+    first = c["stages"][0]
+    direct = manual or any(s["batch"] == first["batch"] and needs_attention(s) for s in c["stages"])
+    source = (f"接收包 {target_package or dest.name}，先比对 SHA-256 {digest(dest)}，"
+              "一致后用本机 unpack 解到全新目录" if dest else f"使用本机计划 {plan.resolve()}")
+    scopes = "；".join(s["id"]+" "+access_summary(s,c["stop"])+("（需在场）" if s.get("attended") else "")
+                      for s in c["stages"]
+                      if s.get("access") != "local" or s.get("attended"))
+    start = (f'{target_root or c["workspace"]}，{source}。首批 {first["batch"]} / '
+             f'{first["id"]} / {first["tier"]}，停派 {c["stop"]}。'
+             f'本轮待核对范围（不自动授权）包括 {scopes or "仅本地处理"}。')
+    if direct:
+        prompt = "【先给执行端，需在场或范围待核实】\n"+start+"\n"+(plan/"agent_start.txt").read_text(encoding="utf8")
+        prompt += "\n【再给 dot，可紧接着发送】\n首批由用户启动，只建立唯一巡检，不代开首批。\n"
+    else:
+        prompt = ("【给 dot】请在本轮启动与建表授权明确后建立唯一巡检，确认成功再新开一个执行对话，"
+                  "仅派首批一次。已有同轮任务、派发记录或结果不明时只核查，不重发。转交以下内容：\n"
+                  + start+"\n"+(plan/"agent_start.txt").read_text(encoding="utf8")+"\n【dot 巡检规则】\n")
+    schedule = (f'根目录或工作区别名 {target_root or c["workspace"]}，'
+                f'状态文件 delegation/runs/{c["run_id"]}/STATUS.json，'
+                f'重活截止 {c.get("heavy_stop") or c["stop"]}，收尾 {c.get("close") or "按任务书"}。\n')
+    later = [s["id"] for s in c["stages"] if s["batch"]!=first["batch"] and needs_attention(s)]
+    if later:
+        schedule += "需用户直接接手的后续阶段 "+", ".join(later)+"。提前提醒，到该阶段只通知，不自动派发。\n"
+    save(plan/"launch.txt", prompt+schedule+(plan/"dot_dispatch.txt").read_text(encoding="utf8"))
+    return result
 
 
 @contextmanager
@@ -217,6 +270,13 @@ def commit(run,c,d,message,advance=True):
                   tier="high" if d["role"] in ("review","consult") else s["tier"],
                   reason=d["reason"], stop=c["stop"], heavy=s["heavy"], minutes=s["minutes"],
                   heavy_stop=c.get("heavy_stop"), close=c.get("close"))
+    status["awaiting_first_claim"] = not d["attempts"] and not owner and not d["events"]
+    status["blocked"] = list(d["blocked"])
+    status["block_reasons"] = {e["stage"]:e["reason"] for e in d["events"]
+                               if e["stage"] in d["blocked"] and e.get("reason")}
+    status["access"] = s.get("access", "unknown")
+    status["attended"] = s.get("attended", False)
+    status["needs_attention"] = needs_attention(s)
     save(run/"runtime"/"ledger.json",d)
     with (run/"heartbeat.log").open("a",encoding="utf-8") as f:
         print(t, sid, status["attempt"], d["action"], message or "heartbeat",file=f)
@@ -246,12 +306,21 @@ def check_time(c,s):
         require(t+timedelta(minutes=s["minutes"]) <= moment(c["close"]), "预计无法按时收尾")
 
 
-def claim(run,c,d,revision,agent):
+def check_disclosure_time(stage):
+    if stage.get("access") == "disclose":
+        require(datetime.now(timezone.utc) < moment(stage["disclosure"]["until"]), "外发期限已过，暂停核实")
+
+
+def claim(run,c,d,revision,agent,access_checked=False):
     require(not d["owner"] and d["revision"]==revision and d["action"] in
             ("dispatch_next","resume","escalate"),"已领取、旧指令或不可派发")
     s = current(c,d)
     require(set(s["depends"]) <= set(d["done"]), "上游未通过")
+    if d["role"] == "execute":
+        check_disclosure_time(s)
     check_time(c,s)
+    if s.get("attended") or s.get("access") == "disclose":
+        require(access_checked, "须先核实本轮实际授权和在场条件，再用 --access-checked")
     for e in d["events"]:
         if e["result"]=="passed" and (e["stage"] in d["done"] or
                 (d["role"]=="review" and e["stage"]==s["id"])):
@@ -265,7 +334,8 @@ def claim(run,c,d,revision,agent):
     d["owner"]=dict(token=token, agent=agent, since=now())
     d["attempts"][s["id"]]=d["attempts"].get(s["id"],0)+1
     d["action"], d["reason"]="wait","执行端持有本阶段"
-    d["events"].append(dict(stage=s["id"],result="claim",agent=agent,role=d["role"],at=now()))
+    d["events"].append(dict(stage=s["id"],result="claim",agent=agent,role=d["role"],at=now(),
+                            access_checked=access_checked))
     commit(run,c,d,"领取阶段，核实输入与上次断点")
     return {"token":token, "stage":s["id"], "role":d["role"]}
 

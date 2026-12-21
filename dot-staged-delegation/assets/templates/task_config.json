@@ -31,6 +31,8 @@
       "review": false,
       "minutes": 10,
       "heavy": false,
+      "access": "local",
+      "attended": false,
       "outputs": [
         "outputs/demo_01/result.csv"
       ],

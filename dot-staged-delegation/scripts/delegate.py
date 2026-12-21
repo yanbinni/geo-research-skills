@@ -12,7 +12,7 @@ from pathlib import Path
 
 from bridge import (TEMPLATES, digest, inspect_zip, now, pack, profile, public,
                     read, require, save, under, within)
-from workflow import (append_stage, changes, claim, commit, init_run, load, mutex,
+from workflow import (append_stage, changes, check_disclosure_time, claim, commit, current, init_run, load, mutex,
                       owned, prepare, root_of, settle, validate, verify)
 
 
@@ -24,6 +24,7 @@ def run_child(run,token,command):
             c,d=load(run)
             owned(d,token)
             require(d["role"]!="review","复核只允许独立回读")
+            check_disclosure_time(current(c,d))
             child=subprocess.Popen(command,cwd=root_of(run))
             save(run/"runtime"/"child.json",dict(pid=child.pid,started=now(),phase="running"))
         while True:
@@ -106,9 +107,40 @@ def deliver(run,c,d,manifest,selection,out):
     return pack(out,"results",identity,files)
 
 
+def continuation(run):
+    """Read only. Never grant execution, renew a deadline or trust partial output."""
+    c,d = load(run)
+    child = run/"runtime/child.json"
+    require(not d["owner"] and (not child.exists() or read(child)["phase"]=="exited"),
+            "先确认全部写者已停止并交回")
+    root = root_of(run)
+    checked, changed, partial = [], [], []
+    for e in d["events"]:
+        if e["result"] == "passed" and e["stage"] in d["done"]:
+            for key, record in read(under(run,e["evidence"]))["assets"].items():
+                path = under(root,key)
+                ok = path.is_file() and digest(path) == record["sha256"]
+                (checked if ok else changed).append(key)
+    pending = [s for s in c["stages"] if s["id"] not in d["done"]]
+    for s in pending:
+        partial.extend(k for k in s["outputs"] if under(root,k).is_file())
+    require(read(run/"runtime/ledger.json")["revision"]==d["revision"], "读取期间状态变化，重新核对")
+    return dict(run_id=c["run_id"],revision=d["revision"],done=d["done"],
+                blocked=d["blocked"],pending=[s["id"] for s in pending],
+                reasons={e["stage"]:e["reason"] for e in d["events"]
+                         if e["stage"] in d["blocked"] and e.get("reason")},
+                checked=sorted(set(checked)),changed=sorted(set(changed)),
+                unverified=partial,create_conflicts=[p for p in c["create"] if under(root,p).exists()],
+                recheck_access=[s["id"] for s in pending if s.get("access")!="local" or s.get("attended")],
+                note="只读候选。先核实写者、保护范围和断点，再选白天直跑或新编号。旧授权与期限不自动续用。")
+
+
 def parse():
     parser=argparse.ArgumentParser(description=__doc__)
     cmds=parser.add_subparsers(dest="cmd",required=True)
+    parser.add_argument("--version",action="version",version="dot-staged-delegation 1.1.0")
+    p=cmds.add_parser("continuation",help="只读汇总已验收资产、未验收断点和旧路径冲突")
+    p.add_argument("run",type=Path)
     p=cmds.add_parser("profile",help="只读扫描指定根目录并生成工作区档案")
     for name in ("root","out"):
         p.add_argument("--"+name,type=Path,required=True)
@@ -128,6 +160,9 @@ def parse():
         p=cmds.add_parser(command)
         p.add_argument("folder",type=Path)
         if command=="plan":
+            p.add_argument("--manual",action="store_true",help="由用户直接启动首批")
+            p.add_argument("--target-root")
+            p.add_argument("--target-package")
             p.add_argument("--confirmed",action="store_true")
             p.add_argument("--zip",type=Path)
         if command=="init":
@@ -144,6 +179,7 @@ def parse():
             p.add_argument("--revision",type=int,required=True)
         if command=="claim":
             p.add_argument("--agent",required=True)
+            p.add_argument("--access-checked",action="store_true",help="执行者已核实在场条件与当前授权范围")
         if command in ("beat","verify","issue","extend","run"):
             p.add_argument("--token",required=True)
         if command=="run":
@@ -186,7 +222,9 @@ def main(a):
             shutil.copyfile(TEMPLATES/name,a.folder/name)
         return str(a.folder)
     if cmd=="plan":
-        return prepare(a.folder,a.confirmed,a.zip)
+        return prepare(a.folder,a.confirmed,a.zip,a.target_root,a.target_package,a.manual)
+    if cmd=="continuation":
+        return continuation(a.run.resolve(strict=True))
     if cmd=="init":
         require(a.approved, "核对计划并获得启动授权后再初始化")
         c=validate(read(a.folder/"task_config.json"))
@@ -215,7 +253,7 @@ def main(a):
         if cmd=="publish":
             return commit(run,c,d,"",False)
         if cmd=="claim":
-            return claim(run,c,d,a.revision,a.agent)
+            return claim(run,c,d,a.revision,a.agent,a.access_checked)
         if cmd=="recover":
             require(d["owner"] and d["revision"]==a.revision and a.reason.strip(), "检查持有者与版本")
             if child.exists() and read(child)["phase"]=="running":

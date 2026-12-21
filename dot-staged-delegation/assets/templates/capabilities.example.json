@@ -1,0 +1,13 @@
+{
+  "machine": "worker",
+  "workspace": "example",
+  "observed_at": null,
+  "source": null,
+  "client": null,
+  "sandbox_mode": null,
+  "approval_policy": null,
+  "approvals_reviewer": null,
+  "network_access": null,
+  "observations": [],
+  "unverified": []
+}

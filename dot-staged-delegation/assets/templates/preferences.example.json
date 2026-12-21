@@ -1,5 +1,8 @@
 {
   "machine": "worker",
+  "startup": "auto",
+  "prefer_unattended": true,
+  "brief_attendance": null,
   "environment": null,
   "normal_model": null,
   "high_model": null,

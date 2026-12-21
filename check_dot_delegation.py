@@ -88,6 +88,112 @@ class TestSkill(unittest.TestCase):
         for file in SKILL.rglob("*.py"):
             ast.parse(file.read_text(encoding="utf-8"),feature_version=(3,9))
 
+    def launch(self,*args):
+        put(self.plan/"task_config.json",self.config)
+        self.cli("plan",self.plan,"--confirmed",*args)
+        return (self.plan/"launch.txt").read_text(encoding="utf8")
+
+    def test_single_entry(self):
+        z=self.p/"demo.zip"
+        msg=self.launch("--zip",z,"--target-root","REMOTE_ROOT","--target-package","REMOTE_FILE")
+        for item in ("【给 dot】","REMOTE_ROOT","REMOTE_FILE",hashlib.sha256(z.read_bytes()).hexdigest(),
+                     "awaiting_first_claim","严禁补派","delegation/runs/demo_01/STATUS.json"):
+            self.assertIn(item,msg)
+        self.assertNotIn("{{",msg)
+        with zipfile.ZipFile(z) as package:
+            self.assertEqual(set(package.namelist()),{"_package.json","TASK_SPEC.md","task_config.json",
+                                                     "agent_start.txt","dot_dispatch.txt"})
+            self.assertNotIn(b"REMOTE_ROOT",package.read("dot_dispatch.txt"))
+
+    def test_access_fallback(self):
+        self.stage["access"]="public"
+        self.assertIn("【给 dot】",self.launch())
+        self.assertIn("先给执行端",self.launch("--manual"))
+        self.stage["attended"]=True
+        self.assertIn("先给执行端",self.launch())
+        self.stage.pop("attended")
+        self.stage.pop("access")
+        self.assertIn("待核实",self.launch())
+        self.init(True)
+        self.assertEqual(self.cli("status",self.runpath)["access"],"unknown")
+
+    def test_startup_reservation(self):
+        self.init()
+        s=self.cli("status",self.runpath)
+        self.assertTrue(s["awaiting_first_claim"])
+        self.claim()
+        self.assertFalse(self.cli("status",self.runpath)["awaiting_first_claim"])
+        self.claim(1,True)
+
+    def disclosure(self):
+        return dict(host="maps.example.org",fields="范围",limit=5,unit="窗",purpose="取图",until=iso(60))
+
+    def test_disclosure_limits(self):
+        self.stage.update(access="disclose",disclosure=self.disclosure())
+        msg=self.launch()
+        for item in ("先给执行端","5 窗","范围","maps.example.org","取图","不自动授权"):
+            self.assertIn(item,msg)
+        self.stage["disclosure"]["until"]=iso(-1)
+        self.init()
+        self.assertIn("外发期限",self.claim(fail=True))
+
+    def test_invalid_scope(self):
+        for bad in (dict(host="*.example.org"),dict(limit=True),dict(limit=0),dict(until=iso(250)),
+                    dict(fields=""),dict(purpose="A\nB"),dict(host="https://example.org")):
+            self.stage.update(access="disclose",disclosure=dict(self.disclosure(),**bad))
+            put(self.plan/"task_config.json",self.config)
+            self.cli("plan",self.plan,"--confirmed",fail=True)
+        self.stage["access"]="local"
+        put(self.plan/"task_config.json",self.config)
+        self.cli("plan",self.plan,"--confirmed",fail=True)
+
+    def test_later_disclosure(self):
+        self.config["stages"].append(dict(self.stage,id="S02",batch="B02",depends=["S01"],
+                access="disclose",disclosure=self.disclosure(),outputs=["outputs/demo_01/b.csv"]))
+        self.assertIn("需用户直接接手的后续阶段 S02",self.launch())
+        self.init(True)
+        self.claim()
+        put(self.output,"id\n11\n12\n")
+        s=self.act("verify","--script","first.py")
+        self.assertTrue(s["needs_attention"])
+        self.assertIn("--access-checked",self.claim(s["revision"],True))
+        result=self.cli("claim",self.runpath,"--revision",s["revision"],"--agent","direct","--access-checked")
+        self.assertEqual(result["stage"],"S02")
+        self.token=result["token"]
+        put(self.output.parent/"b.csv","partial")
+        s=self.act("issue","--type","blocked","--reason","approval_denied","--writers-stopped")
+        self.assertEqual(s["action"],"pause_human")
+        report=self.cli("continuation",self.runpath)
+        self.assertEqual(report["checked"],self.stage["outputs"])
+        self.assertEqual(report["unverified"],["outputs/demo_01/b.csv"])
+        self.assertEqual(report["recheck_access"],["S02"])
+        self.assertFalse(read(self.runpath/"runtime/ledger.json")["retries"])
+
+    def test_continuation(self):
+        self.init()
+        self.claim()
+        self.cli("continuation",self.runpath,fail=True)
+        put(self.output,"partial")
+        self.act("run","--exec",sys.executable,"-c","pass")
+        self.act("issue","--type","blocked","--reason","approval_denied","--writers-stopped")
+        ledger=self.runpath/"runtime/ledger.json"
+        before=ledger.read_bytes()
+        result=self.cli("continuation",self.runpath)
+        self.assertEqual(result["unverified"],self.stage["outputs"])
+        self.assertEqual(result["create_conflicts"],self.config["create"])
+        self.assertEqual(result["reasons"],{"S01":"approval_denied"})
+        self.assertFalse(read(ledger)["retries"])
+        self.assertEqual(before,ledger.read_bytes())
+
+    def test_continuation_hashes(self):
+        self.init()
+        self.claim()
+        put(self.output,"id\n11\n12\n")
+        self.act("verify","--script","first.py")
+        self.assertEqual(self.cli("continuation",self.runpath)["checked"],self.stage["outputs"])
+        put(self.output,"changed")
+        self.assertEqual(self.cli("continuation",self.runpath)["changed"],self.stage["outputs"])
+
     def test_notification_modes(self):
         for finish in (False,True):
             for alert in (False,True):
@@ -189,6 +295,7 @@ class TestSkill(unittest.TestCase):
         self.claim()
         s=self.act("issue","--type","blocked","--reason","需补充授权","--writers-stopped")
         self.assertEqual((s["stage"],s["action"]),("S02","dispatch_next"))
+        self.assertEqual(s["block_reasons"],{"S01":"需补充授权"})
 
     def test_exploration(self):
         self.stage["autonomy"]="C"

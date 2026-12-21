@@ -34,6 +34,28 @@ rgba = np.dstack([np.nan_to_num(scaled), alpha.astype(float)])
 ax.imshow(rgba, extent=extent, origin="upper", interpolation="nearest", rasterized=True)
 ```
 
+### 多时相共用拉伸
+
+先核对波段顺序、定标系数、量纲、云影掩膜及季节差异。统一显示范围不能消除传感器或观测条件的差异。单景看细节可独立拉伸，跨期比较亮度时固定每个通道的**实际上下限**和 gamma。`bounds` 优先于分位参数，可传两个标量或两组三通道值。
+
+```python
+import numpy as np
+from geo_fig_kit import stretch_rgb
+
+# scenes 为已定标的 H×W×3 数组列表。示例按有效像元合并，像元多的景权重更高。
+def valid_rgb(scene):
+    a = np.ma.asarray(scene, dtype=float).filled(np.nan)
+    return a[np.isfinite(a).all(axis=-1)]
+
+pool = np.concatenate([valid_rgb(scene) for scene in scenes])
+if not len(pool):
+    raise ValueError("没有三通道均有效的像元")
+lo, hi = np.percentile(pool, [2, 98], axis=0)
+frames = [stretch_rgb(scene, bounds=(lo, hi), gamma=1.1) for scene in scenes]
+```
+
+大图可用代表性窗口或固定种子的分层抽样估计阈值。各景等权时每景抽相同数量的有效像元。将实际阈值写回脚本，若通道上下限相同，先检查常量波段或改用有依据的固定范围。每帧按上例生成独立 alpha。
+
 ## LULC 语义分类与图例
 
 | 地类 | 参考颜色 | 印刷时可辅助 |

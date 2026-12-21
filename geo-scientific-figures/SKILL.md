@@ -1,13 +1,9 @@
 ---
 name: geo-scientific-figures
 description: >-
-  用 Python / Matplotlib 制作地理、遥感、地球科学出版级静态图。适用于遥感影像图、地理专题图、
-  研究区概况图、精度验证散点图、分组柱状图、趋势图、混淆矩阵和地图＋统计组合图，
-  用于毕业论文、大创报告、SCI 投稿和答辩汇报。
-  Publication-ready remote-sensing imagery, thematic maps, study-area maps, validation scatterplots,
-  grouped bars, trends, confusion matrices, and map–statistics composites for theses, reports,
-  journals, and slides. 不用于交互式 Web 地图、Plotly/Bokeh 仪表盘、纯 3D 建模或 Figma 信息图。
-  Excludes interactive web maps, Plotly/Bokeh dashboards, 3D modeling, and Figma infographics.
+  用 Python / Matplotlib 制作或改进论文、报告与汇报用的中英文静态科研图。
+  适用于遥感影像、专题地图、统计比较、趋势与不确定性、精度验证及多面板组合图的制图与独立图件验收。
+  不用于探索性临时草图、单纯数据核验或统计方法选型、整篇稿件排版、交互地图与仪表盘。
 ---
 
 # 地学科研制图
@@ -63,6 +59,20 @@ description: >-
 若要表示空间观测密度，用空间网格聚合；若要表示观测与预测的配对密度，用统计坐标分箱。
 分析阶段使用原始或经过科学验证的网格；预览降采样服务于显示和体检。
 
+## 图内文字与图外图注
+
+**本文及参考文件中的“图注”均指图外 Caption。** 默认禁止用 `fig.text()` 或其他方式在画布底部加“注”、Note、方法说明或免责声明。单位保留在轴或图例中。把样本量与口径、来源、基准、清洗、截尾比例和局限按图名整理在交付回复或同目录 `captions.md` 中，方便复制。仅当用户明确要求独立传播的图自带来源时，才把 `SHOW_FOOTNOTE = False` 改为 `True`，限一行极短来源或基准。
+
+| 内容 | `journal-en` / `thesis-cn` | `slides` |
+| --- | --- | --- |
+| 数据锚点、单面板核心统计量 | 仅保留必要读数，尽量 1–2 短行 | 同左，可少量加“悬停段”等六字以内引导词 |
+| 因果解释、结论、防误解说明 | 放正文或图外图注 | 放可编辑侧栏或口播备注 |
+| 多项指标卡片 | 改用表格或正文 | 优先使用 PPT 原生要素，图内留白 |
+
+坐标轴、图例或图注已说明的内容不重复。浅底无框直排，仅在复杂背景对比不足时用无边框半透明底垫或极细描边。标题用简洁名词短语，建议不超过 14 个汉字或等长英文，括号只留关键区分参数。禁止把复核、验证、已剔除、联调等过程汇报写作标题。
+
+先 `set_title` 再 `add_panel_label`。框外顶部编号与主标题首行基线齐平或在其左上方，同排编号以画布为准水平对齐。窄面板改用左对齐内联标题或向外移编号。仅无顶标题且角落空白时用 `inside=True`。
+
 ## 八条红线
 
 1. 出图前用 `geo_fig_kit.py inspect` 探测真实的空间数据。核对 CRS、范围、NoData、方向和分位数，再写绘图参数。表格等其他来源先核对字段、单位和值域。
@@ -71,7 +81,7 @@ description: >-
 4. NoData 分级显示，并与有效 `0` 区分。研究区外的背景掩膜用纯白或透明，省略其 NoData 图例。连续色标图有显著的内部缺测或水域掩膜时，用中性浅灰并在图注说明，默认禁止在画布底部单挂 NoData 图例框。仅用户明确要求图内标出时，在主图空角紧凑注明。只有离散分类图将内部 NoData 收入已有图例盒末项。
 5. 连续与发散图使用感知均匀、色觉缺陷友好的色表。严禁 `jet`、`rainbow`、`hsv`。变化、异常和趋势以 `0` 或定义好的参考值对齐中性色。
 6. 比例尺、指北针必须符合 CRS 和地图跨度。大跨度 EPSG:4326 禁放单一线性比例尺。经线弯曲或网格北偏转时，按局部真北计算方向，或省略指北针。
-7. 矢量 PDF/SVG 中的大栅格和密集散点设置 `rasterized=True`。保持文字和关键线条可编辑，使用 `pdf.fonttype=42` 及 `svg.fonttype='none'`。
+7. 日常交付 PNG。按需从绘图代码直接导出纯矢量或混合 SVG。混合图只栅格化影像、密集点等指定层，保留文字和关键线条。PDF/SVG 用 `pdf.fonttype=42` 及 `svg.fonttype='none'`。
 8. 必须打开渲染预览做 Visual QA。检查目标格式内的文字、边界、色标、画布尺寸和文件体积，修复后重验。
 
 ## 四步工作流
@@ -112,19 +122,19 @@ python scripts/geo_fig_kit.py inspect "data/climate.nc"
   2. 画布与排版，包含预设、成品宽高、四侧边距、面板间距、色条厚度及间距。
   3. 字号与线宽，包含标题、轴刻度、色条刻度、子图编号、外框与网格。
   4. 变量配色与色标，包含色表、`vmin/vmax/vcenter`、刻度、默认平头的 `extend`、由有效像元确定的 `clip_low` / `clip_high` 和 NoData 颜色。
-  5. 可选要素开关，包含总标题、统计摘要框及其位置。
+  5. 可选要素开关，包含总标题、统计摘要及其位置和默认关闭的短来源脚注。
   参见 [随图脚本与可调参数](references/style-and-export.md#随图脚本与可调参数)。
 - 同系列优先用一个批次脚本驱动全部单图或组合图，共用同一套顶部基础样式与布局常量。各图的输入路径、变量名、色表、值域和标题等差异集中在配置字典中，共用项只定义一次。
 - 在脚本里配置工具箱的可访问路径，复用 [geo_fig_kit.py](scripts/geo_fig_kit.py)。预设在创建画布和坐标轴前应用。
 - 给地图或统计轴显式传入所选预设的边框宽度。经纬度标签由明确定义的坐标系驱动。
 - 按套图规划应用色表、`norm`、单位与坏值样式。分类使用离散图例，可加纹理和黑色描边用于灰度印刷。
 - 用 `set_clipped_colorbar_ticks()` 标记真实截尾端。按研究区有效像元统计严格低于下限或高于上限的占比，保证有截尾的一侧实际显示端点刻度。
-- 输出独立预览 PNG 和目标格式。对 PDF/SVG 在 artist 层决定栅格化，保护文字和矢量线。
+- 输出独立预览 PNG 和目标格式。按[导出选择表](references/style-and-export.md#预览与目标格式)显式传入格式，按图层控制栅格化。
 
 ### 4. 视觉与文件验收
 
 - 打开预览，按 [复合图与验收](references/composite-and-qa.md) 完成 8 项视觉检查。修复重叠、截断、过曝、边界错位和符号歧义后重新渲染。
-- 在最终目标宽度检查字、线和图例。核对 PDF 页面或 SVG 画板物理尺寸，并按交付 DPI 检查位图像素。
+- 在目标宽度核对独立图件的文字、线条、图例、画板尺寸及位图像素。SVG 另查实际图层。验收到图件和随图脚本为止，稿件排版另行处理。
 - 确认最终图件同目录已有 `.py` 脚本，顶部五块配置与中文注释齐全。进入该目录，在新进程执行 `python plot_xxx.py`，核验能用约定输入和依赖重建目标格式。
 - 交付时列明预设、实际版式、数据抽样、关键制图假设和重要降级。有显示截尾时，图注或交付说明须按变量记录方向、阈值和溢出像元占比，例如 `1.98% of valid pixels < -700`。
 
@@ -135,9 +145,9 @@ python scripts/geo_fig_kit.py inspect "data/climate.nc"
 | 文件 | 何时打开 |
 | --- | --- |
 | [版式与导出](references/style-and-export.md) | 确定套图共同规格、样式与布局常量、文件格式和随图脚本结构 |
-| [地图制图](references/cartography-core.md) | 选择投影、经纬网、审图底图、比例尺、定位或放大图 |
+| [地图制图](references/cartography-core.md) | 选择投影、分区设色与统一断点、经纬网、审图底图、比例尺、定位或放大图 |
 | [遥感图](references/remote-sensing.md) | 读取栅格、影像合成、LULC、变化与显著性、DEM 或 NetCDF |
-| [地学统计图](references/geo-statistics.md) | 精度验证、分组柱状图、趋势和不确定性、热力图、混淆矩阵与分布对比 |
+| [地学统计图](references/geo-statistics.md) | 按问题选图、配对与差值、精度和残差、分组比较、趋势与区间、矩阵及分布 |
 | [复合图与验收](references/composite-and-qa.md) | 排列混合面板、对齐共享图例与色条、核查预览和最终文件 |
 | [Python 工具箱](scripts/geo_fig_kit.py) | 运行 CLI，或复用读图、取色、统计、布局和导出函数 |
 

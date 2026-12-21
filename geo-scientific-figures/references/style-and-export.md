@@ -89,18 +89,48 @@
 
 ## 预览与目标格式
 
-| 场景 | 常用交付 | 核查项目 |
+| 格式 | 优先场景 | 图层与验收 |
 | --- | --- | --- |
-| 印刷或投稿 | PDF 主文件；按稿约补 TIFF 300–600 DPI | 页尺寸、字体嵌入、图层体积、DPI；色彩模式依据刊方要求 |
-| Word 论文和大创 | 高 DPI PNG；需要 Windows 矢量并确认接收端支持时可用 EMF | 文档插入后锁定纵横比与成品宽度，检查 Office 压缩和字体 |
-| 答辩与组会 | 高 DPI PNG 或目标软件支持的 SVG | 现场显示比例、深浅背景对比、最细线与最小字 |
-| 后期编辑 | PDF 或 SVG，附绘图代码 | PDF 字体和 SVG 文字元素、跨机字体；编辑器实测出图 |
+| PNG（日常） | 论文、报告、汇报常规插图，复杂栅格或接收端字体不确定 | 按目标英寸宽度与 DPI 导出，核对实际像素、细线和小字 |
+| 纯矢量 SVG（按需） | 折线、柱图、少量点、简单矢量地图，需放大或编辑 | 直接画线、点、面和文字，检查没有嵌入位图，注意跨机字体 |
+| 混合 SVG（按需） | 影像、连续栅格、密集点、地图和统计组合 | 只把指定数据层保留为位图，边界、坐标轴、图例、关键线与文字保留矢量。核查嵌入层分辨率和位置 |
 
-- 给大栅格、密集散点和密集显著性点设置 `rasterized=True`，边界、刻度、线和文字保留原 artist。设置 `pdf.fonttype=42`、`ps.fonttype=42`、`svg.fonttype='none'`。
-- `save_figure(fig, "out/panel", ("png", "pdf", "svg"), dpi=300, preview_dpi=180)` 输出成品与 `panel.preview.png`，打印绝对路径、PNG 像素、文件大小。超过 15 MB 的矢量文件会提示检查密集图层。
+新脚本显式用 `formats=("png",)`。需要 SVG 时按用途改为 `("png", "svg")` 或 `("svg",)`，仍保留预览。旧脚本省略 `formats` 时沿用工具箱原来的 PNG 和 PDF。投稿遵循稿约，按需交 PDF 或 TIFF，检查字体、色彩和尺寸。
+
+```python
+from geo_fig_kit import plot_validation_scatter, save_figure, check_svg
+
+# 纯矢量示例。验证函数为兼容旧脚本默认栅格化点层，稀疏点显式关闭。
+points, stats = plot_validation_scatter(ax, reference, estimate, mode="scatter", rasterized=False)
+points.set_gid("observations")
+png, svg, preview = save_figure(fig, "out/validation", ("png", "svg"), dpi=300)
+print(check_svg(svg, mode="vector", vector_ids=["observations"]))
+```
+
+```python
+from geo_fig_kit import save_figure, check_svg
+
+# 混合示例。新画布上，影像和边界已在相同 CRS 下对齐。
+ax.imshow(scene, extent=extent, origin="upper", rasterized=True)
+border, = ax.plot(east, north, color="white", linewidth=0.8)
+border.set_gid("boundary")
+svg, preview = save_figure(fig, "out/scene", ("svg",), dpi=300)
+print(check_svg(svg, mode="mixed", vector_ids=["boundary"]))
+```
+
+- 多面板按图层选择，每个 `gid` 全图唯一。`imshow` 本身输出位图，设 `rasterized=False` 也不会把它变成矢量。现有 `make_heatmap` 走混合路径。小矩阵若确需纯矢量可用 `pcolormesh(..., rasterized=False)`，另核对色条填色层，必要时对 `colorbar.solids` 调用 `set_rasterized(False)`。
+- 混合图按位图层在成品中的实际宽度核对有效分辨率。提高导出 DPI 不能恢复源影像丢失的细节。`svg.fonttype='none'` 保留文字，接收端字体可能不同。若 PNG 正常而 SVG 显示方框，先核查独立渲染器能否读到所需字体。[分层栅格化](https://matplotlib.org/stable/gallery/misc/rasterization_demo.html)与 [SVG 字体](https://matplotlib.org/stable/users/explain/text/fonts.html)
 - `save_figure()` 始终保留 `figsize`。`tight=True` 根据 `pad_inches` 检查裁切风险，也提示任一方向的内容占比低于 78% 且该方向最长外边距超过 0.45 in 的白边。固定目标宽度后调整高度或子图外边距，再渲染复核。用 `GridSpec`、`subplots_adjust()` 或合适的布局引擎给外置文字留空间，避免 `bbox_inches="tight"` 改写成品宽高。
 - TIFF 的分辨率可由 `formats=("tiff",)` 与 `dpi=600` 指定。EMF 需用能保留矢量并支持 EMF 的外部转换流程，检查字体、透明度和线宽。Matplotlib 工具箱按当前后端支持的格式保存。
 - 位图宽高约等于英寸宽高乘 DPI，允许整数取整差异。PDF 的页面宽度以 pt 计，除以 72 得到英寸。SVG 用 `<svg>` 的 `width`、`height` 和 `viewBox` 检查画板与内容。
+
+## 标题、标注与图外文字
+
+标题直接命名对象或物理量，建议不超过 14 个汉字或等长英文，窄面板更短。只留必要的区分参数，如“有符号距离（40–115 s）”。用“单帧后端处理耗时”代替“会话全时段复核（有效 780 帧，已剔除 4 帧无定位）”。设备与仿真平台、随机种子、剔除情况、时钟换算和测量范围放图外，避免过程动词和长括注。
+
+论文图只留必要读数。`slides` 给口播和 PPT 排版留白，短引导词可用“安全区”。`add_stats_box()` 只放单面板的紧凑统计量，如 n、R²、RMSE。浅底无框，影像或散点使文字难辨时才用 `backdrop=True, alpha=0.8`。不要用圆角卡片堆指标或补充因果解释。
+
+默认不在图底绘制脚注。每幅图在回复或同目录 `captions.md` 单列可复制图注，按文件名和面板号对应，保留来源、样本与剔除、单位、统计口径、截尾比例及局限。多批次合用文件时保留其他图的条目。仅在明确要求独立图自带来源时开启下方开关并预留底边距。
 
 ## 随图脚本与可调参数
 
@@ -125,7 +155,7 @@ OUT_DIR = Path(__file__).resolve().parent  # 图件与本脚本同目录
 INPUT = OUT_DIR / "fields.npz"  # 改为项目数据的位置
 KIT_DIR = OUT_DIR  # geo_fig_kit.py 所在目录，也可指向本机 Skill 的 scripts 目录
 OUT_NAME = "fields"
-FORMATS, DPI, PREVIEW_DPI = ("png", "pdf"), 300, 180
+FORMATS, DPI, PREVIEW_DPI = ("png",), 300, 180
 
 # 2. 画布与排版
 PRESET, FIGSIZE = "journal-en", (7.2, 3.2)  # 宽、高均为英寸，按网格比例复核净高
@@ -139,6 +169,7 @@ X_STEP, Y_STEP = 200, 100  # 同网格地图共用刻度步长，单位 m
 TITLE_PT, AX_TICK_PT, CBAR_TICK_PT, PANEL_PT, STATS_PT = 9, 7, 7, 9, 7
 FRAME_LW, GRID_LW, GRID_COLOR, GRID_LINESTYLE = 0.7, 0.35, "0.87", "-"  # 线宽单位 pt
 PANEL_LOC = "upper left"  # 子图编号的统一锚点
+TITLE_PAD, PANEL_OFFSET_X = 10, 0  # pt，编号向左外移时用负值
 
 # 4. 变量配色与色标
 # 同向的相关变量可在 YlGn、BuGn、YlGnBu、Greens 中选协调且可辨的搭配。
@@ -153,6 +184,8 @@ VARIABLES = {
 # 5. 可选要素开关
 SHOW_SUPTITLE, SUPTITLE = False, "Surface conditions"
 SHOW_STATS, STATS_LOC = False, "upper left"  # 统计框只放在确认有空白的角落
+SHOW_FOOTNOTE = False  # 默认关闭，说明写在回复或外部 captions.md
+SOURCE_LINE = ""  # 明确要求时才填写一行极短来源或基准
 
 
 def main():
@@ -174,7 +207,7 @@ def main():
             image = ax.imshow(field, extent=data["extent"], origin="upper", aspect="equal",
                               cmap=palette, norm=norm, rasterized=True)
             style_map_ax(ax, linewidth=FRAME_LW)
-            ax.set_title(cfg["title"], fontsize=TITLE_PT)
+            ax.set_title(cfg["title"], fontsize=TITLE_PT, pad=TITLE_PAD)
             ax.set_xlabel(X_LABEL, fontsize=AX_TICK_PT)
             if index == 0:
                 ax.set_ylabel(Y_LABEL, fontsize=AX_TICK_PT)
@@ -182,7 +215,8 @@ def main():
             ax.yaxis.set_major_locator(MultipleLocator(Y_STEP))
             ax.tick_params(labelsize=AX_TICK_PT)
             ax.grid(color=GRID_COLOR, linewidth=GRID_LW, linestyle=GRID_LINESTYLE)
-            add_panel_label(ax, chr(ord("a") + index), loc=PANEL_LOC, fontsize=PANEL_PT)
+            add_panel_label(ax, chr(ord("a") + index), loc=PANEL_LOC, fontsize=PANEL_PT,
+                            align_title=True, offset_x=PANEL_OFFSET_X)
 
             cbar = add_aligned_colorbar(fig, image, ax, orientation=CBAR_ORIENTATION,
                                          size=CBAR_SIZE, pad=CBAR_PAD, label=cfg["unit"], extend=cfg["extend"])
@@ -201,6 +235,10 @@ def main():
 
         if SHOW_SUPTITLE:
             fig.suptitle(SUPTITLE, fontsize=TITLE_PT)
+        if SHOW_FOOTNOTE:
+            if not SOURCE_LINE.strip() or len(SOURCE_LINE.splitlines()) != 1:
+                raise ValueError("独立图仅允许单行短来源或基准")
+            fig.text(MARGINS["left"], 0.01, SOURCE_LINE, va="bottom", fontsize=STATS_PT)
         save_figure(fig, OUT_DIR / OUT_NAME, FORMATS, dpi=DPI, preview_dpi=PREVIEW_DPI)
         plt.close(fig)
 

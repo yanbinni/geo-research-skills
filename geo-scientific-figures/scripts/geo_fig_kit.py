@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from matplotlib.backend_bases import RendererBase
     from matplotlib.cm import ScalarMappable
     from matplotlib.colorbar import Colorbar
-    from matplotlib.colors import Colormap
+    from matplotlib.colors import Colormap, Normalize
     from matplotlib.container import BarContainer
     from matplotlib.figure import Figure
     from matplotlib.image import AxesImage
@@ -207,10 +207,12 @@ def style_stat_ax(ax: Axes, linewidth: float = 0.7, grid_axis: str | None = None
 
 def add_panel_label(
     ax: Axes, label: str, loc: str = "upper left", fontsize: float | None = None,
-    inside: bool = False,
+    inside: bool = False, *, pad: float | None = None, offset_x: float = 0.0,
+    align_title: bool = True,
 ) -> Annotation:
-    """用固定点距标注括号式粗体编号，默认置于面板左上框外。"""
+    """顶部外标默认跟随主标题首行基线。pad 指定距框点数，offset_x 正值向右。"""
     import matplotlib as mpl
+    from matplotlib.transforms import Bbox
 
     locations = {"upper left": (0, 1), "upper right": (1, 1),
                  "lower left": (0, 0), "lower right": (1, 0)}
@@ -222,10 +224,37 @@ def add_panel_label(
         raise ValueError("子图编号不能为空。")
     above_anchor = (y == 1) != inside
     inset_x = (4 if x == 0 else -4) if inside else 0
+    coords = "axes fraction"
+    va = "bottom" if above_anchor else "top"
+    dy = (4 if pad is None else pad) * (1 if above_anchor else -1)
+    if y == 1 and not inside and align_title:
+        va = "baseline"
+        dy = mpl.rcParams["axes.titlepad"] if pad is None else pad
+        if pad is None:
+            # 每次渲染时读取标题变换，兼容布局变化和不同输出 DPI。
+            def title_anchor(renderer):
+                title = next((t for t in (ax.title, ax._left_title, ax._right_title)
+                              if t.get_visible() and t.get_text()), None)
+                top = ax.bbox.y1
+                if title is None:
+                    baseline = top + renderer.points_to_pixels(default_pad)
+                else:
+                    baseline = title.get_transform().transform(title.get_position())[1]
+                    if "\n" in title.get_text() or title.get_va() != "baseline":
+                        # Matplotlib 3.11 将每行的 x、y 合并成一对。布局未知时保守放在标题上方。
+                        try:
+                            row = title._get_layout(renderer)[1][0]
+                            baseline += row[-1][1] if len(row) == 3 else row[-1]
+                        except (AttributeError, IndexError, TypeError, ValueError):
+                            baseline = title.get_window_extent(renderer).y1 + renderer.points_to_pixels(4)
+                return Bbox.from_extents(ax.bbox.x0, ax.bbox.y0, ax.bbox.x1, baseline)
+
+            default_pad, dy = dy, 0
+            coords = title_anchor
     return ax.annotate(
-        f"({text})", (x, y), xycoords="axes fraction", textcoords="offset points",
-        xytext=(inset_x, 4 if above_anchor else -4),
-        ha="left" if x == 0 else "right", va="bottom" if above_anchor else "top",
+        f"({text})", (x, y), xycoords=coords, textcoords="offset points",
+        xytext=(inset_x + offset_x, dy),
+        ha="left" if x == 0 else "right", va=va,
         fontsize=mpl.rcParams["axes.titlesize"] if fontsize is None else fontsize,
         fontweight="bold", annotation_clip=False, zorder=10,
     )
@@ -233,16 +262,15 @@ def add_panel_label(
 
 def add_stats_box(
     ax: Axes, lines: str | Sequence[str], loc: str = "upper left",
-    fontsize: float | None = None, alpha: float = 0.82,
+    fontsize: float | None = None, alpha: float = 0.82, *, backdrop: bool = False,
 ) -> AnchoredText:
-    """按需在面板角落添加半透明圆角统计框，并返回可继续调整的对象。"""
+    """单面板紧凑统计量。默认无框，复杂背景可启用无边框底垫。"""
     from matplotlib.offsetbox import AnchoredText
 
     text = lines if isinstance(lines, str) else "\n".join(lines)
     box = AnchoredText(text, loc=loc, prop={"size": "small" if fontsize is None else fontsize},
-                       pad=0.3, frameon=True)
-    box.patch.set(facecolor="white", edgecolor="0.65", linewidth=0.5, alpha=alpha)
-    box.patch.set_boxstyle("round,pad=0,rounding_size=0.2")
+                       pad=0.3, frameon=backdrop)
+    box.patch.set(facecolor="white", edgecolor="none", linewidth=0, alpha=alpha)
     ax.add_artist(box)
     return box
 
@@ -313,22 +341,30 @@ def read_raster_for_plot(
 
 def stretch_rgb(
     rgb: ArrayLike, p_low: float = 2.0, p_high: float = 98.0, gamma: float = 1.0,
+    *, bounds: tuple[ArrayLike, ArrayLike] | None = None,
 ) -> NDArray[np.float64]:
-    """逐波段拉伸到 [0, 1] 后应用 x**(1/gamma)，无效像元三通道均为 NaN。"""
+    """默认逐景按分位数拉伸。bounds=(下限, 上限) 可传两个标量或两组三波段实值。"""
     import numpy as np
 
     data = np.ma.masked_invalid(np.ma.asarray(rgb, dtype=float)).filled(np.nan)
     if data.ndim != 3 or data.shape[-1] != 3:
         raise ValueError("rgb 的形状须为 (H, W, 3)。")
-    if not 0 <= p_low < p_high <= 100 or not math.isfinite(gamma) or gamma <= 0:
-        raise ValueError("要求 0 ≤ p_low < p_high ≤ 100，且 gamma 为正的有限数。")
+    if not math.isfinite(gamma) or gamma <= 0:
+        raise ValueError("gamma 须为正的有限数。")
+    if bounds is not None:
+        lo, hi = (np.broadcast_to(np.ma.asarray(v, dtype=float).filled(np.nan), (3,)) for v in bounds)
+        if not (np.isfinite(lo).all() and np.isfinite(hi).all() and (lo < hi).all()):
+            raise ValueError("每个通道的拉伸上下限须有限且严格递增。")
+    elif not 0 <= p_low < p_high <= 100:
+        raise ValueError("要求 0 ≤ p_low < p_high ≤ 100。")
     valid = np.isfinite(data)
     result = np.full(data.shape, np.nan, dtype=float)
     for channel in range(3):
         band_valid = valid[..., channel]
         pixels = data[..., channel][band_valid]
         if pixels.size:
-            low, high = np.percentile(pixels, [p_low, p_high])
+            low, high = (np.percentile(pixels, [p_low, p_high]) if bounds is None
+                         else (lo[channel], hi[channel]))
             scaled = np.clip((pixels - low) / (high - low), 0, 1) if high > low else 0.5
             result[..., channel][band_valid] = scaled ** (1 / gamma)
     result[~valid.all(axis=-1)] = np.nan
@@ -421,8 +457,9 @@ def set_clipped_colorbar_ticks(
 def plot_validation_scatter(
     ax: Axes, y_true: ArrayLike, y_pred: ArrayLike, mode: str = "auto", cmap: str = "viridis",
     show_stats: bool = True, stats_loc: str = "upper left", unit: str = "", rasterized: bool = True,
+    *, limits: tuple[float, float] | None = None, gridsize: int = 40, norm: Normalize | None = None,
 ) -> tuple[ScalarMappable, dict[str, int | float]]:
-    """绘制参考值与估计值，返回密度或点图层，以及以原始预测定义的精度指标。"""
+    """limits 同时控制两轴和分箱边界。比较密度图时显式统一模式、gridsize 和计数 norm。"""
     import numpy as np
     from matplotlib.offsetbox import AnchoredText
 
@@ -440,8 +477,16 @@ def plot_validation_scatter(
         raise ValueError("没有同时有效的参考值与估计值。")
     low = float(min(x.min(), y.min()))
     high = float(max(x.max(), y.max()))
-    margin = 0.04 * (high - low) if high > low else 0.05 * max(abs(low), 1.0)
-    limits = (low - margin, high + margin)
+    if limits is None:
+        margin = 0.04 * (high - low) if high > low else 0.05 * max(abs(low), 1.0)
+        limits = (low - margin, high + margin)
+    else:
+        left, right = map(float, limits)
+        if not (math.isfinite(left) and math.isfinite(right) and left < right and left <= low <= high <= right):
+            raise ValueError("limits 须为有限递增区间，覆盖所有有效配对的参考值和估计值。")
+        limits = (left, right)
+    if not isinstance(gridsize, (int, np.integer)) or gridsize < 2:
+        raise ValueError("gridsize 须为至少 2 的整数。")
     errors = y - x
     residuals = x - x.mean()
     sst = float(np.dot(residuals, residuals))
@@ -452,18 +497,20 @@ def plot_validation_scatter(
     }
     if mode == "auto":
         mode = "hexbin" if x.size > 5_000 and high > low else "scatter"
+    if norm is not None and (mode == "scatter" or not norm.scaled()):
+        raise ValueError("计数 norm 仅用于 hexbin 或 density，请明确设置 vmin 和 vmax。")
     if mode == "hexbin":
         mappable = ax.hexbin(
-            x, y, gridsize=40, mincnt=1, extent=(*limits, *limits), cmap=get_cmap_safe(cmap),
+            x, y, gridsize=gridsize, mincnt=1, extent=(*limits, *limits), cmap=get_cmap_safe(cmap), norm=norm,
             linewidths=0, rasterized=rasterized,
         )
     elif mode == "density":
-        counts, x_edges, y_edges = np.histogram2d(x, y, bins=40, range=[limits, limits])
-        x_bin = np.clip(np.searchsorted(x_edges, x, side="right") - 1, 0, 39)
-        y_bin = np.clip(np.searchsorted(y_edges, y, side="right") - 1, 0, 39)
+        counts, x_edges, y_edges = np.histogram2d(x, y, bins=gridsize, range=[limits, limits])
+        x_bin = np.clip(np.searchsorted(x_edges, x, side="right") - 1, 0, gridsize - 1)
+        y_bin = np.clip(np.searchsorted(y_edges, y, side="right") - 1, 0, gridsize - 1)
         density = counts[x_bin, y_bin]
         order = np.argsort(density, kind="stable")
-        mappable = ax.scatter(x[order], y[order], c=density[order], cmap=get_cmap_safe(cmap),
+        mappable = ax.scatter(x[order], y[order], c=density[order], cmap=get_cmap_safe(cmap), norm=norm,
                               s=9, linewidths=0, rasterized=rasterized)
     else:
         mappable = ax.scatter(x, y, s=10, color=SCI_PALETTE["blue"], alpha=0.7,
@@ -539,8 +586,9 @@ def make_trend(
     ax: Axes, x: ArrayLike, y_series: Sequence[ArrayLike], labels: Sequence[str],
     y_err: Sequence[ArrayLike | None] | None = None, colors: Sequence[str] | None = None,
     xlabel: str = "", ylabel: str = "", linewidth: float = 1.4, band_alpha: float = 0.2,
+    *, y_bounds: Sequence[tuple[ArrayLike, ArrayLike] | None] | None = None,
 ) -> list[Line2D]:
-    """绘制多序列及可选的逐点对称不确定性带，保留缺失值处的断线。"""
+    """y_err 给对称半宽，y_bounds 给逐系列的 (下界, 上界) 实值。同一系列只选一种。"""
     import numpy as np
 
     coords = np.asanyarray(x)
@@ -549,6 +597,8 @@ def make_trend(
         raise ValueError("要求非空一维 x，且 labels 数量与 y_series 一致。")
     if y_err is not None and len(y_err) != count:
         raise ValueError("y_err 数量须与 y_series 一致。")
+    if y_bounds is not None and len(y_bounds) != count:
+        raise ValueError("y_bounds 数量须与 y_series 一致。")
     if not 0 <= band_alpha <= 1:
         raise ValueError("band_alpha 应在 [0, 1] 内。")
 
@@ -562,12 +612,25 @@ def make_trend(
     if any(err is not None and (err.shape != coords.shape or np.any(err < 0)) for err in errors):
         raise ValueError("误差幅度须非负，形状须与 x 相同。")
 
+    bands = []
+    for i, (values, error) in enumerate(zip(ys, errors)):
+        pair = None if y_bounds is None else y_bounds[i]
+        if pair is None:
+            bands.append(None if error is None else (values - error, values + error))
+            continue
+        if error is not None:
+            raise ValueError("同一系列不可同时指定 y_err 和 y_bounds。")
+        lower, upper = (np.ma.masked_invalid(np.ma.asarray(v, dtype=float)).filled(np.nan) for v in pair)
+        if lower.shape != coords.shape or upper.shape != coords.shape or np.any(lower > upper):
+            raise ValueError("区间上下界须与 x 同形，且下界不得高于上界。")
+        bands.append((lower, upper))
+
     lines = []
-    for values, error, label, color in zip(ys, errors, labels, _series_colors(count, colors)):
+    for values, band, label, color in zip(ys, bands, labels, _series_colors(count, colors)):
         line, = ax.plot(coords, values, color=color, linewidth=linewidth, label=label)
         lines.append(line)
-        if error is not None:
-            ax.fill_between(coords, values - error, values + error, color=color,
+        if band is not None:
+            ax.fill_between(coords, *band, where=np.isfinite(values), color=color,
                             alpha=band_alpha, linewidth=0, zorder=line.get_zorder() - 1)
     ax.set(xlabel=xlabel, ylabel=ylabel)
     return lines
@@ -613,6 +676,32 @@ def make_heatmap(
             ax.text(column, row, fmt.format(value), ha="center", va="center", fontsize="small",
                     color="black" if luminance > 0.179 else "white")
     return image, colorbar
+
+
+def check_svg(
+    path: str | Path, *, mode: str, vector_ids: Sequence[str] = (), expect_text: bool = True,
+) -> dict[str, int]:
+    """核对本工具导出的 SVG。vector_ids 是关键线、点或面通过 set_gid 设置的标识。"""
+    from xml.etree import ElementTree as ET
+
+    if mode not in ("vector", "mixed"):
+        raise ValueError("mode 应为 vector 或 mixed。")
+    root = ET.parse(path).getroot()
+    ns = "{http://www.w3.org/2000/svg}"
+    if root.tag != ns + "svg":
+        raise ValueError("缺少 SVG 根元素。")
+    counts = {tag: sum(1 for _ in root.iter(ns + tag)) for tag in ("image", "text", "path", "use")}
+    if (counts["image"] > 0) != (mode == "mixed"):
+        raise ValueError(f"期望 {mode}，实际发现 {counts['image']} 个位图元素。请检查图层及色条。")
+    if expect_text and not counts["text"]:
+        raise ValueError("未找到 SVG 文字，请检查字体路径化或整图栅格化。")
+    shapes = {ns + t for t in ("path", "use", "line", "polyline", "polygon", "circle", "rect", "ellipse")}
+    for gid in vector_ids:
+        groups = [node for node in root.iter() if node.get("id") == gid]
+        if (len(groups) != 1 or any(n.tag == ns + "image" for n in groups[0].iter())
+                or not any(n.tag in shapes for n in groups[0].iter())):
+            raise ValueError(f"未找到唯一的矢量图层 {gid!r}，请检查 set_gid 和栅格化设置。")
+    return counts
 
 
 def save_figure(

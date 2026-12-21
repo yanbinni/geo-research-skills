@@ -7,7 +7,7 @@
 | 技能 | 目录 | 定位 | 当前状态 |
 | --- | --- | --- | --- |
 | **litsearch** | [litsearch](litsearch/) | 多源英文学术文献检索、去重汇总与基于摘要的相关性分级 | ✅ 常用稳定 |
-| **geo-scientific-figures** | [geo-scientific-figures](geo-scientific-figures/) | 地理、遥感与地球科学出版级 Python 静态制图（地图 + 统计 + 复合图） | ✅ 常用稳定 |
+| **geo-scientific-figures** | [geo-scientific-figures](geo-scientific-figures/) | 地理、遥感与地学统计出版级 Python 静态制图（PNG / 按需纯矢量与混合 SVG） | ✅ 核心常用 / 2026-12-19 增量功能待实战优化 |
 | **dot-staged-delegation** | [dot-staged-delegation](dot-staged-delegation/) | 单机/跨机多阶段持续委派与 dot 巡检接力（工作区盘点、启动引导、外发授权边界、有界自治探索、独立复核与断点恢复） | 🆕 试用中（v1.1.0 已过 27 项离线测试；新版真实巡检与外发审批待实测） |
 
 ## 技能简介
@@ -23,13 +23,15 @@
 
 ### 2. [geo-scientific-figures](geo-scientific-figures/) — 地理与遥感科研制图
 
-面向地理、遥感与地球科学研究的 Python / Matplotlib 出版级静态制图技能，覆盖专题地图、遥感影像可视化、精度验证与统计对比图以及地图＋统计复合图。
+*状态：✅ 核心制图与随图脚本已在真实课题中高频验证；2026-12-17 至 12-19 的三轮增量功能已完成 8 组回测，有待在后续真实论文与答辩出图中继续实战优化。*
 
-- **多场景 1:1 物理尺寸预设**：内置 `journal-en`（英文期刊单/1.5/双栏）、`thesis-cn`（中文毕设与大创 Word 版心、中英混排字体回退）、`slides`（组会/答辩 PPT）及 `custom`，论文图锁宽不锁死高，避免多余白边。
-- **地理与遥感专业规范**：自带工具脚本 [geo_fig_kit.py](geo-scientific-figures/scripts/geo_fig_kit.py)，提供环境体检（`doctor`）与空间数据探测（`inspect`，支持 GeoTIFF / NetCDF / Shapefile / GPKG）；内置大栅格降采样、RGB 百分位拉伸、LULC 离散分类、中国审图合规底图红线、NoData 分级显示、感知均匀科学色表（禁用 `jet`/`rainbow`）以及默认平头色条＋真实截尾端 `≤`/`≥` 标注。
-- **统计制图与套图一致性**：完整覆盖精度验证散点密度图（1:1 线、R²/RMSE/MAE/Bias）、分组柱状图、时空趋势带、混淆矩阵与复合排版；出图前先统筹整套图的风格与布局一致性，出图后执行 8 项 Visual QA 自检。
-- **可复现随图脚本**：每次出图均在图件同目录保存可独立重跑的 `.py` 脚本，并在顶部集中标注中文可调参数区（字号、配色、范围、间距等），方便自行快速微调。
-- **详细说明**：见 [geo-scientific-figures/SKILL.md](geo-scientific-figures/SKILL.md)。
+面向地理、遥感与地球科学研究的 Python / Matplotlib 出版级静态制图技能，覆盖专题地图、遥感影像可视化、地学统计比较、精度验证与多面板组合图（不用于临时探索草图或交互式仪表盘）。
+
+- **多场景 1:1 物理尺寸预设**：内置 `journal-en`（英文期刊单/1.5/双栏）、`thesis-cn`（中文毕设与大创 Word 版心、中英混排字体回退）、`slides`（组会/答辩 PPT）及 `custom`，论文图锁成品宽度、按真实投影纵横比反推高度，避免多余白边。
+- **地理、遥感与统计双轨规范**：自带工具脚本 [geo_fig_kit.py](geo-scientific-figures/scripts/geo_fig_kit.py)，提供环境体检（`doctor`）与空间数据探测（`inspect`，支持 GeoTIFF / NetCDF / Shapefile / GPKG）；覆盖中国审图合规底图红线、NoData 分级显示、感知均匀科学色表（禁用 `jet`/`rainbow`）、默认平头色条＋截尾端 `≤`/`≥` 标注、多时相 RGB 固定上下限、精度验证 1:1 密度图（共用分箱与指标框）、非对称误差带、配对差值/残差诊断，以及分段设色的分级断点敏感性检查。
+- **日常 PNG + 按需矢量/混合 SVG**：日常输出高分辨率 PNG，论文或幻灯片需要矢量交付时按图层特性选择纯矢量 SVG 或混合 SVG（影像与密集点保持栅格，边界、坐标轴、图例与文字保持可编辑矢量），并支持 SVG 结构校验。
+- **图外图注、套图一致性与可复现脚本**：明确区分图内精简读数与图外图注（Caption），规范顶部面板编号基线与多图风格统一；每次出图均在同目录保存顶部集中中文参数区的独立 `.py` 重跑脚本，成图后结合缩略图预览与源数据抽查完成 Visual QA 验收。
+- **详细说明**：见 [geo-scientific-figures/SKILL.md](geo-scientific-figures/SKILL.md)，以及 `references/` 下 [制图核心](geo-scientific-figures/references/cartography-core.md)、[遥感影像](geo-scientific-figures/references/remote-sensing.md)、[地学统计](geo-scientific-figures/references/geo-statistics.md)、[样式与导出](geo-scientific-figures/references/style-and-export.md) 与 [复合排版与验收](geo-scientific-figures/references/composite-and-qa.md)。
 
 ### 3. [dot-staged-delegation](dot-staged-delegation/) — 多阶段持续委派与巡检接力
 
@@ -77,9 +79,11 @@ python -B check_dot_delegation.py
 
 ## 演进说明、致谢与许可
 
-- **技能演进**：本仓库在既有 `litsearch` 与 `geo-scientific-figures` 基础上，已上线 `dot-staged-delegation` 以支持单机与跨机多阶段无人值守任务编排：
-  - `v1.0.1`（2026-12-20）：首发单双端统一流程、状态机 CLI、B/C 分级自治、通知确认及调度跳检/失联/执行故障三层解耦。
-  - `v1.1.0`（2026-12-21）：新增包外 `launch.txt` 与首轮去重宽限、逐阶段 `access`/`attended` 无人值守规划、`disclosure` 外发声明与 `claim --access-checked` 授权边界、本机能力记录外置（`capabilities.example.json`）以及只读 `continuation` 中断恢复。
+- **技能演进**：本仓库当前上线 `litsearch`、`geo-scientific-figures` 与 `dot-staged-delegation` 三项技能：
+  - `geo-scientific-figures`（2026-12-19 增量同步）：在核心地图、遥感与随图脚本基础上，同步了统计选图与残差/配对诊断、多时相 RGB 固定拉伸、按需纯矢量/混合 SVG 导出与结构校验、图外图注与编号基线规范、分级断点敏感性及缩略图/源数据抽查。
+  - `dot-staged-delegation`：
+    - `v1.0.1`（2026-12-20）：首发单双端统一流程、状态机 CLI、B/C 分级自治、通知确认及调度跳检/失联/执行故障三层解耦。
+    - `v1.1.0`（2026-12-21）：新增包外 `launch.txt` 与首轮去重宽限、逐阶段 `access`/`attended` 无人值守规划、`disclosure` 外发声明与 `claim --access-checked` 授权边界、本机能力记录外置（`capabilities.example.json`）以及只读 `continuation` 中断恢复。
   - 其余覆盖科研思考、文献选读、地理数据核验与学术写作的技能目前在本地实测优化中，成熟后陆续同步。
 - **历史版本致谢**：本仓库早期曾包含一个基于 [ChenLiu-1996/figures4papers](https://github.com/ChenLiu-1996/figures4papers) 改写的科研制图技能备份（原 `scientific-figure-making`），特此向原作者致谢。现已针对地理与遥感领域全面独立重构为 [geo-scientific-figures](geo-scientific-figures/)，并已将旧版归档目录移除。
 - **开源许可**：本仓库采用 [MIT License](LICENSE)。

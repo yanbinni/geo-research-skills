@@ -76,6 +76,42 @@ def draw_local_lonlat(ax, layer, extent):
 
 纯栅格可跳过 GeoPandas，使用 `read_raster_for_plot()` 和 `imshow(..., origin="upper", extent=extent)`。前提是正北规则网格、经纬度数据且 CRS 已核实。以已知地标检查东向在右、北向在上，确认经纬范围和 W/E、S/N 后缀。投影米制轴标注如 `Easting (m)`、`Northing (m)`，不直接套 `format_lonlat_ticks()`。需要保留投影米轴和经纬标签时，显式投影经纬线并在与可见边框的交点注记。
 
+## 行政区与样区的分级设色
+
+先问颜色要表达总量、强度还是相对排名。总量可用面积与数值成比例的符号。比较强度需说明分母、时间窗口和区划版本，分母为零或关联失败时单列缺测，保留真实的零。跨期比较先核对区划可比性。
+
+| 读图目的 | 分级与图例 |
+| --- | --- |
+| 有业务阈值，或要比较绝对水平 | 用固定断点。无先验阈值时可在合并样本或指定基准期上求一次断点，核对是否覆盖全部时期 |
+| 观察各期内部的相对排名 | 可逐期按分位数分级，图例写清相对排名。同值集中时合并重复断点 |
+| 单期探索数值聚集结构 | 可用自然断点，注明方法与级数。逐期单独分级不适合直接比绝对变化 |
+| 正负变化 | 以零为中性参考值，比较同幅增减时共用对称范围 |
+
+仅当空间格局的解读依赖可选的分级断点时，固定数据、范围、级数和色表，另用一套合理断点预览，比较高低值区的位置与连片范围。跨期比较时每套断点都要在各期共用。若结论随断点改变，在图注或交付说明中指出敏感之处，结合原值解释，不能仅凭色块连片判定显著集聚。固定业务阈值和名义类别沿用原定义，无需额外交付对照图。
+
+示例用百分数表示收缩率，阈值仅作演示。每个面板显式复用下列分级、颜色和完整图例，即使某级当期为空也不重排。既有地类代码仍按[分类图例](remote-sensing.md#lulc-语义分类与图例)处理。
+
+```python
+import numpy as np
+from matplotlib.patches import Patch
+
+cuts = [5, 10, 20]
+names = ["[0, 5)", "[5, 10)", "[10, 20)", "[20, 100]"]
+colors = np.array(["#eff3ff", "#bdd7e7", "#6baed6", "#2171b5"])
+handles = [Patch(facecolor=c, label=n) for c, n in zip(colors, names)]
+for ax, layer in zip(axes, layers):
+    values = layer["rate_pct"].to_numpy(dtype=float, na_value=np.nan)
+    ok = np.isfinite(values)
+    if np.any((values[ok] < 0) | (values[ok] > 100)):
+        raise ValueError("核对百分比定义与量纲")
+    fill = np.full(len(values), "#A8ADB3")
+    fill[ok] = colors[np.searchsorted(cuts, values[ok], side="right")]
+    layer.plot(ax=ax, color=fill, edgecolor="white", linewidth=0.3)
+# 共用图例槽调用 legend(handles=handles, title="收缩率 (%)")。若存在灰色缺测区，图注说明。
+```
+
+参考 [PySAL 跨期分级](https://pysal.org/mapclassify/notebooks/04_pooled.html) 与 [GeoPandas 专题地图](https://geopandas.org/en/stable/docs/user_guide/mapping.html)。
+
 ## 比例尺与指北针
 
 - 局部合适的米制投影可在指定图面位置用投影距离绘制比例尺。核对轴单位、投影尺度因子和最终摆放位置，按图面大小选取易读的 km 整数。比例尺长度可用反投影后 `pyproj.Geod.inv()` 的椭球测地距离交叉核验。

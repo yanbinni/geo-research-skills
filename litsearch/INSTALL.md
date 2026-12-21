@@ -1,5 +1,7 @@
 # 在这台电脑上配置 litsearch
 
+如需本机定制版 v1.1.0，直接复制完整的 `litsearch` 目录（包括 `references` 与 `tests`），再运行 `python litsearch.py --version`。下述上游仓库的版本可能不同。保留独立的本机配置目录，跨设备时按需重新配置。
+
 安装前确认本机 Git 可访问仓库 `yanbinni/geo-research-skills`。技能位于仓库的 `litsearch` 子目录。安装后从实际安装位置找到与本文同目录的 `litsearch.py`。以下命令在该目录运行，使用本机的 Python 3 和标准库。Windows 可用 `py -3` 代替 `python`，macOS/Linux 可用 `python3`。
 
 ## 1. 检查已有配置

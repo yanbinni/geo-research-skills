@@ -1,11 +1,13 @@
 ---
 name: litsearch
-description: 多源英文学术文献检索工具（本地 CLI，零依赖）。也用于安装 litsearch 后的首次配置、换电脑和检查 API key。当你需要"找文献/列文献清单/做文献综述/检索论文/查某主题有哪些研究/找参考文献"时使用——包括"帮我找找这方面的论文""这个方向有什么经典文献""我需要一批文献自己下载""查一下 XX 的最新研究"等。Also use for English literature search, paper search, systematic review, literature review, bibliography building, citation snowballing, finding papers on a topic, "what has been published on X", "list references for me". 覆盖 OpenAlex、Crossref、DOAJ、CORE、arXiv、USGS、NASA NTRS、Google Scholar(SerpAPI/SearchApi)、OpenCitations、Unpaywall。触发词：文献检索、文献综述、找论文、列文献、查文献、参考文献、paper search、literature search、review。
+description: 多源英文学术文献检索与清单管理。找论文、文献综述检索、引文追踪、补检比对旧库、按 DOI 补摘要或导出 Zotero 用的 RIS/BibTeX 时使用。也用于 litsearch 配置、换机及 API key 检查。English literature search, bibliography building, citation snowballing and literature review searches.
 ---
 
 # litsearch — 多源文献检索
 
-一个跑在本机的零依赖 Python 工具，把 8 个免费文献源合并成一份去重清单，并**强制报告覆盖缺口**。
+本机标准库 Python CLI。多源检索后保留去重清单并报告覆盖缺口。用户提供旧清单、要求补摘要、增量比对、引文导出或转入 Zotero 时，见[离线比对、补全与导出](references/workflow.md)。处理已有结果无需重搜。
+
+若同时要求检索和挑选精读文章，先交付检索清单及覆盖说明，等用户确认再做选读。检索中的相关性初筛不代替用户确认。只从已有清单选读时无需启动检索。
 
 ## 安装、换电脑或首次使用
 
@@ -48,12 +50,12 @@ description: 多源英文学术文献检索工具（本地 CLI，零依赖）。
 **Google Scholar 必检规则。** 若本机已配置 SerpAPI 或 SearchApi，且本月剩余额度充足，除非用户明确排除该来源，否则必须对至少 2 组核心检索式启用 `google_scholar`（通常选 2–3 组），不得擅自以节省额度为由完全跳过。默认 `search` 已包含该来源，手动指定 `--sources` 时须在这些检索式的来源列表中保留 `google_scholar`。若未启用或请求失败，在来源状态表中说明原因。
 
 ```powershell
-python litsearch.py search "<关键词>" --since 2018 --max 25 --limit-out 30 --abstracts 3
+python litsearch.py search "<关键词>" --since 2018 --max 25 --preview 10 --format json --out first.json
 ```
 
 - `--since` / `--until` 控年份窗；综述通常取近 5–10 年，经典文献靠后面的引文雪球补
-- `--max` 是每个源取多少（上限 100）；`--limit-out` 是最终输出多少
-- `--abstracts N` 会额外打印前 N 篇摘要——**写综述时务必带上**，能直接判断相关性
+- `--max` 是每源总上限。OpenAlex、Crossref 按需翻页，每页至多 100 条，最多 10 页。其他源单页，Scholar 至多 20 条。仅在需扩大范围时增加上限。
+- `--preview N` 只在终端预览题名。`--limit-out N` 仍会截断保存结果。Markdown 用 `--abstracts N` 看摘要，JSON 用下文 digest。
 
 ### 3. 看"来源状态"再决定要不要补
 
@@ -83,7 +85,7 @@ python litsearch.py digest --input review.json --top 60 --sort py
 | 证据类型 | 综述 / 方法 / 案例 / 数据集 / 观点评论 |
 | 建议动作 | **精读**（进正文）/ **快读**（读摘要图表即可）/ **略读**（只备份引用）/ **剔除** |
 
-**进"高价值清单"的门槛**：相关性 ≥ 相关，**且**满足其一 —— 被引/年 ≥ 5、IF≈ ≥ 6、发表 ≤ 2 年且方法新颖。
+**高价值清单优先看研究价值。** 至少达到“相关”。优先纳入直接验证目标场景、比较关键基线、报告失效条件或提供相反结果的研究，即使低被引也保留。说明可迁移之处和限制。原有被引/年 ≥ 5、IF≈ ≥ 6 或近两年方法新颖等线索可作为同等相关性下的阅读排序参考。检索片段只能作线索，尤其注意 Scholar 的 snippet。
 
 **硬性要求**
 
@@ -111,6 +113,8 @@ python litsearch.py digest --input review.json --top 60 --sort py
 ```
 
 ### 4. 第二轮：针对性补检
+
+若要支撑核心判断，另查一组可能推翻它的证据。按任务组合对象词与偏差、遗漏、独立验证、失败场景或替代解释。例如研究聚落消失时可补查 `"impervious surface" loss temporal smoothing`。记录实际查过的词、来源和结果，未检出只说明本轮未找到。
 
 ```powershell
 # 只查灰色文献（政府报告、技术文档）
@@ -204,7 +208,7 @@ python litsearch.py oa --file dois.txt
 ⚠️ `IF≈` **不是** Clarivate JCR 官方影响因子，数值会有出入（通常略低），只能做量级比较。
 需要在文中引用正式 IF 时，必须去 JCR 官网核对，不要直接引用这个数字。
 
-**写综述时多轮检索是常态**：一个查询式最多每源 100 条，主题稍微复杂就要拆成 2–4 组
+**写综述时多轮检索是常态**：复杂主题可拆成 2–4 组
 不同措辞分别查，再用 `merge` 合并。合并会自动去重。
 
 ## 覆盖边界（必须主动告知用户）

@@ -8,6 +8,10 @@ Part of the `litsearch` skill. See SKILL.md / INSTALL.md.
 Commands:
   search   multi-source keyword search -> merged, deduped list
   expand   citation snowballing from one seed DOI
+  merge    merge JSON results and track source rows
+  compare  match one result against historical collections offline
+  enrich   fill missing abstracts by DOI
+  export   RIS, BibTeX or a reading worksheet
   oa       batch open-access lookup by DOI
   doctor   environment / key / connectivity self-check
   sources  list configured sources
@@ -16,6 +20,8 @@ Commands:
 import argparse
 import csv
 import difflib
+import glob
+import hashlib
 import json
 import os
 import re
@@ -28,9 +34,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta
+from pathlib import Path
+from collections import Counter, defaultdict
 from xml.etree import ElementTree as ET
 
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 OPENCITATIONS_DOI_ONLY = "(OpenCitations 仅提供 DOI)"
 HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0002fa1f\U00030000-\U000323af]")
 
@@ -208,6 +216,8 @@ def mkrec(**kw):
         r["abstract"] = clean(r["abstract"])
     if r.get("venue"):
         r["venue"] = clean(r["venue"])
+    if kw.get("snippet"):
+        r["snippet"] = clean(kw["snippet"])
     return r
 
 
@@ -310,10 +320,11 @@ def usage_count(con, source, period):
 # ---------------------------------------------------------------- sources
 
 
-def src_openalex(q, since, until, limit, cfg, con):
+def src_openalex(q, since, until, limit, cfg, con, *, page=1, meta=None, work_filter=None):
     key = cfg.get("openalex_api_key") or ""
     params = {
         "search": q,
+        "page": page,
         "per_page": min(limit, 100),
         "select": "id,doi,display_name,publication_year,publication_date,"
         "authorships,primary_location,abstract_inverted_index,cited_by_count,"
@@ -326,13 +337,18 @@ def src_openalex(q, since, until, limit, cfg, con):
         filt.append("to_publication_date:%s-12-31" % until)
     if filt:
         params["filter"] = ",".join(filt)
+    if work_filter:
+        del params["search"]
+        params["filter"] = work_filter
     if key:
         params["api_key"] = key
     bump_usage(con, "openalex", date.today().isoformat())
     d = http("https://api.openalex.org/works", params, cfg=cfg,
              timeout=int(cfg["limits"]["timeout_sec"]))
+    if meta is not None:
+        meta["total"] = (d.get("meta") or {}).get("count")
     recs = []
-    for w in d.get("results", []):
+    for w in d["results"]:
         inv = w.get("abstract_inverted_index") or {}
         abstract = ""
         if inv:
@@ -354,7 +370,7 @@ def src_openalex(q, since, until, limit, cfg, con):
                 doi=w.get("doi"),
                 authors=[
                     (a.get("author") or {}).get("display_name", "")
-                    for a in (w.get("authorships") or [])[:12]
+                    for a in (w.get("authorships") or [])
                 ],
                 abstract=abstract,
                 url=loc.get("landing_page_url") or "",
@@ -373,10 +389,11 @@ def src_openalex(q, since, until, limit, cfg, con):
     return recs
 
 
-def src_crossref(q, since, until, limit, cfg, con):
+def src_crossref(q, since, until, limit, cfg, con, *, page=1, meta=None):
     params = {
         "query.bibliographic": q,
         "rows": min(limit, 100),
+        "offset": (page - 1) * min(limit, 100),
         "select": "DOI,title,author,container-title,issued,abstract,"
         "is-referenced-by-count,URL,type",
     }
@@ -392,7 +409,9 @@ def src_crossref(q, since, until, limit, cfg, con):
     d = http("https://api.crossref.org/works", params, cfg=cfg,
              timeout=int(cfg["limits"]["timeout_sec"]))
     recs = []
-    for it in (d.get("message") or {}).get("items", []):
+    if meta is not None:
+        meta["total"] = d["message"].get("total-results")
+    for it in d["message"]["items"]:
         year = None
         parts = ((it.get("issued") or {}).get("date-parts") or [[None]])[0]
         if parts:
@@ -405,8 +424,8 @@ def src_crossref(q, since, until, limit, cfg, con):
                 venue=ct[0] if ct else "",
                 doi=it.get("DOI"),
                 authors=[
-                    "%s %s" % (a.get("given", ""), a.get("family", ""))
-                    for a in (it.get("author") or [])[:12]
+                    a.get("name") or ("%s %s" % (a.get("given", ""), a.get("family", ""))).strip()
+                    for a in (it.get("author") or [])
                 ],
                 abstract=it.get("abstract") or "",
                 url=it.get("URL") or "",
@@ -455,7 +474,7 @@ def src_arxiv(q, since, until, limit, cfg, con):
                 year=int(pub) if pub.isdigit() else None,
                 venue="arXiv",
                 doi=doi,
-                authors=auths[:12],
+                authors=auths,
                 abstract=summ,
                 url=aid.replace("http://", "https://"),
                 type="preprint",
@@ -489,7 +508,7 @@ def src_doaj(q, since, until, limit, cfg, con):
                 year=int(y) if y and str(y).isdigit() else None,
                 venue=(b.get("journal") or {}).get("title", ""),
                 doi=doi,
-                authors=[a.get("name", "") for a in (b.get("author") or [])[:12]],
+                authors=[a.get("name", "") for a in (b.get("author") or [])],
                 abstract=b.get("abstract") or "",
                 url=(b.get("link") or [{}])[0].get("url", ""),
                 type="article",
@@ -508,7 +527,7 @@ def _names(v, keys=("text", "name", "author")):
     if isinstance(v, dict):
         v = [v]
     outp = []
-    for a in list(v)[:12]:
+    for a in list(v):
         if isinstance(a, str):
             outp.append(a)
         elif isinstance(a, dict):
@@ -621,7 +640,7 @@ def src_ntrs(q, since, until, limit, cfg, con):
         y = (it.get("publicationDate") or "")[:4]
         nid = it.get("id") or ""
         auths = []
-        for a in (it.get("authorAffiliations") or [])[:8]:
+        for a in (it.get("authorAffiliations") or []):
             try:
                 nm = ((a.get("meta") or {}).get("author") or {}).get("name") or ""
             except Exception:  # noqa: BLE001
@@ -674,8 +693,8 @@ def _gs_serpapi(q, limit, cfg, con):
                 title=it.get("title") or "",
                 year=int(y.group(0)) if y else None,
                 venue=summ[:120],
-                authors=[a.get("name", "") for a in (pub.get("authors") or [])][:12],
-                abstract=it.get("snippet") or "",
+                authors=[a.get("name", "") for a in (pub.get("authors") or [])],
+                snippet=it.get("snippet") or "",
                 url=it.get("link") or "",
                 cited=(it.get("inline_links") or {}).get("cited_by", {}).get("total"),
                 type="scholar",
@@ -715,8 +734,8 @@ def _gs_searchapi(q, limit, cfg, con):
                 title=it.get("title") or "",
                 year=int(y.group(0)) if y else None,
                 venue=summ[:120],
-                authors=[a.get("name", "") for a in (pub.get("authors") or [])][:12],
-                abstract=it.get("snippet") or "",
+                authors=[a.get("name", "") for a in (pub.get("authors") or [])],
+                snippet=it.get("snippet") or "",
                 url=it.get("link") or "",
                 cited=(it.get("inline_links") or {}).get("cited_by", {}).get("total"),
                 type="scholar",
@@ -727,14 +746,22 @@ def _gs_searchapi(q, limit, cfg, con):
     return recs
 
 
-def src_google_scholar(q, since, until, limit, cfg, con):
+def src_google_scholar(q, since, until, limit, cfg, con, *, meta=None):
     """Provider chain: SerpAPI -> SearchApi."""
     errs = []
+    providers = []
+    if meta is not None:
+        meta["providers"] = providers
     for fn, label in ((_gs_serpapi, "SerpAPI"), (_gs_searchapi, "SearchApi")):
         try:
-            return fn(q, limit, cfg, con)
+            rows = fn(q, limit, cfg, con)
+            providers.append(dict(provider=label, state="success" if rows else "zero", n=len(rows)))
+            return rows
         except Exception as e:
-            errs.append("%s: %s" % (label, str(e)[:90]))
+            msg = safe_error(e, cfg)[:90]
+            skipped = "未配置" in msg or "额度已用尽" in msg
+            providers.append(dict(provider=label, state="skipped" if skipped else "failed", msg=msg))
+            errs.append("%s: %s" % (label, msg))
     raise RuntimeError("; ".join(errs) or "no provider configured")
 
 
@@ -786,9 +813,14 @@ def type_rank(t):
 
 
 def merge_into(dst, src):
+    if src.get("snippet") and not dst.get("snippet"):
+        dst["snippet"] = src["snippet"]
+    for key in ("origins", "raw_rows", "edges", "merge_review", "field_updates", "conflicts"):
+        if src.get(key):
+            dst.setdefault(key, []).extend(src[key])
     if dst["title"].strip() == OPENCITATIONS_DOI_ONLY:
         dst["title"] = src["title"]
-    if not dst.get("abstract") and src.get("abstract"):
+    if not (dst.get("abstract") or "").strip() and (src.get("abstract") or "").strip():
         dst["abstract"] = src["abstract"]
     if not dst.get("doi") and src.get("doi"):
         dst["doi"] = src["doi"]
@@ -815,7 +847,9 @@ def dedupe(recs):
     out, by_doi = [], {}
     for r in recs:
         if not (r.get("title") or "").strip():
-            continue
+            if not r.get("doi"):
+                continue
+            r["title"] = OPENCITATIONS_DOI_ONLY
         if r.get("doi"):
             r["doi"] = norm_doi(r["doi"])
         d = r.get("doi")
@@ -850,6 +884,11 @@ def dedupe(recs):
                 hit = f
                 break
         if hit is not None:
+            if hit.get("origins") or r.get("origins") or r.get("edges"):
+                hit.setdefault("merge_review", []).append({
+                    "reason": "exact_title" if nt == ft else "similar_title",
+                    "titles": [hit.get("title"), r.get("title")],
+                    "incoming": list(r.get("origins", []))})
             merge_into(hit, r)
         else:
             final.append(r)
@@ -860,14 +899,22 @@ def dedupe(recs):
 # ---------------------------------------------------------------- orchestration
 
 
-def run_one(name, q, since, until, limit, cfg, con, timeout):
+def safe_error(error, cfg):
+    text = str(error)
+    for key, value in cfg.items():
+        if value and (key.endswith("_key") or key in ("mailto", "unpaywall_email")):
+            text = text.replace(str(value), "[redacted]")
+    return re.sub(r"https?://\S+|(?i:api[_-]?key|token)=[^&\s]+", "[redacted]", text)[:160]
+
+
+def run_one(name, q, since, until, limit, cfg, con, timeout, **kwargs):
     """Run a single source with wall-clock protection; returns (recs, status)."""
     t0 = time.time()
     box = {}
 
     def work():
         try:
-            box["v"] = SOURCES[name][2](q, since, until, limit, cfg, con)
+            box["v"] = SOURCES[name][2](q, since, until, limit, cfg, con, **kwargs)
         except Exception as ex:  # noqa: BLE001
             box["e"] = ex
 
@@ -880,7 +927,7 @@ def run_one(name, q, since, until, limit, cfg, con, timeout):
                     "n": 0, "secs": dt, "msg": "超时（>%ss）" % timeout}
     if "e" in box:
         return [], {"name": name, "label": SOURCES[name][1], "ok": False,
-                    "n": 0, "secs": dt, "msg": str(box["e"])[:160]}
+                    "n": 0, "secs": dt, "msg": safe_error(box["e"], cfg)}
     recs = box.get("v") or []
     return recs, {"name": name, "label": SOURCES[name][1], "ok": True,
                   "n": len(recs), "secs": dt, "msg": ""}
@@ -938,11 +985,72 @@ def enrich_journals(recs, cfg, con):
             r["py"] = round(r["cited"] / span, 1)
 
 
+def source_pages(name, q, since, until, limit, cfg, con, timeout, page_size):
+    paged = name in ("openalex", "crossref")
+    size = min(limit, page_size if paged else 20 if name == "google_scholar" else 100)
+    result, seen, attempts = [], set(), []
+    if name == "google_scholar" and not (cfg.get("serpapi_api_key") or cfg.get("searchapi_api_key")):
+        return [], dict(name=name, label=SOURCES[name][1], n=0, total=None, ok=False,
+                        secs=0, query=q, attempts=[], state="skipped", stop="unconfigured",
+                        msg="未配置 Scholar 服务")
+    meta = {}
+    stop = "page_cap"
+    for page in range(1, 11):
+        options = dict(page=page, meta=meta) if paged else {}
+        if name == "google_scholar":
+            options["meta"] = meta
+        rows, st = run_one(name, q, since, until, size, cfg, con, timeout, **options)
+        attempts.append(dict(page=page, ok=st["ok"], received=len(rows), secs=st["secs"],
+                             msg=st["msg"], total=meta.get("total") if st["ok"] else None))
+        if meta.get("providers"):
+            attempts[-1]["providers"] = list(meta["providers"])
+        if not st["ok"]:
+            stop = "error"
+            break
+        ids = tuple(sorted(norm_doi(r.get("doi")) or str(r.get("id") or r.get("title")) for r in rows))
+        if ids and ids in seen:
+            stop = "repeated_page"
+            break
+        seen.add(ids)
+        for i, r in enumerate(rows[:limit-len(result)], 1):
+            r["origins"] = [dict(source=name, query=q, page=page, position=i, id=r.get("id"),
+                                 doi=r.get("doi"), title=r.get("title"))]
+            result.append(r)
+        total = meta.get("total")
+        if total is not None and len(result) >= total and len(rows) <= size:
+            stop = "exhausted"
+            break
+        if len(rows) < size:
+            stop = "short_page" if total is None else "unexpected_short_page"
+            break
+        if len(result) >= limit or not paged:
+            stop = "limit" if len(result) >= limit else "single_page_cap"
+            break
+    partial = stop in ("error", "repeated_page", "unexpected_short_page")
+    capped = stop in ("limit", "single_page_cap", "page_cap")
+    state = ("partial" if result else "failed") if partial else (
+        "truncated" if capped else "success" if result else "zero")
+    if meta.get("providers") and all(p["state"] == "skipped" for p in meta["providers"]):
+        state = "skipped"
+    actual = " AND ".join('all:"%s"' % t for t in q.split()[:8]) if name == "arxiv" else q
+    return result, dict(name=name, label=SOURCES[name][1], query=actual, since=since, until=until,
+                        n=len(result), total=meta.get("total"), page_size=size, attempts=attempts,
+                        secs=round(sum(a["secs"] for a in attempts), 2), ok=not partial,
+                        state=state, stop=stop, msg=st["msg"] or stop)
+
+
+def output_counts(args, raw, unique, saved, issues=None):
+    args.audit = dict(input_rows=raw, deduplicated=unique, output_rows=saved,
+                      truncated=saved < unique, input_issues=issues or [])
+
+
 def cmd_search(args, cfg):
     con = db()
     q = args.query
     names = resolve_sources(args)
     limit = args.max or int(cfg["limits"]["max_per_source"])
+    if not 1 <= limit <= 1000 or not 1 <= getattr(args, "page_size", 100) <= 100:
+        raise SystemExit("--max 取 1–1000，--page-size 取 1–100")
     timeout = args.timeout or int(cfg["limits"]["timeout_sec"]) + 10
     since, until = args.since, args.until
 
@@ -951,14 +1059,15 @@ def cmd_search(args, cfg):
     results = {}
 
     def runner(nm):
-        results[nm] = run_one(nm, q, since, until, limit, cfg, con, timeout)
+        results[nm] = source_pages(nm, q, since, until, limit, cfg, con, timeout,
+                                   getattr(args, "page_size", 100))
 
     for nm in names:
         t = threading.Thread(target=runner, args=(nm,), daemon=True)
         t.start()
         threads.append(t)
     for t in threads:
-        t.join(timeout + 5)
+        t.join()
 
     for nm in names:
         if nm not in results:
@@ -977,9 +1086,12 @@ def cmd_search(args, cfg):
                                    -(r.get("cited") or 0),
                                    -(r.get("year") or 0)))
 
+    unique = len(merged)
     if args.limit_out:
         merged = merged[: args.limit_out]
 
+    output_counts(args, len(all_recs), unique, len(merged))
+    args.audit["not_requested"] = sorted(set(SOURCES) - set(names))
     enrich_journals(merged, cfg, con)
     render(merged, statuses, q, args, cfg, con)
     return merged, statuses
@@ -988,11 +1100,9 @@ def cmd_search(args, cfg):
 def build_gaps(merged, statuses, q, args):
     """Dynamic 'what you still need to search yourself' table."""
     rows = []
-    st = {s["name"]: s for s in statuses}
-    gs = st.get("google_scholar")
-    gs_bad = (gs is None) or (not gs["ok"])
-    core = st.get("core")
-    core_bad = bool(core) and not core["ok"]
+    gs = [s for s in statuses if s.get("name") == "google_scholar"]
+    gs_bad = not gs or any(not s["ok"] for s in gs)
+    core_bad = any(s.get("name") == "core" and not s["ok"] for s in statuses)
 
     rows.append(
         ("中文文献", "本工具不含 CNKI / 万方 / 维普",
@@ -1000,7 +1110,7 @@ def build_gaps(merged, statuses, q, args):
          "把本次英文检索式译成中文后再检索（工具无法自动翻译）")
     )
     if gs_bad:
-        reason = "Google Scholar 不可用" + ("：" + gs["msg"] if gs and gs.get("msg") else "")
+        reason = "Google Scholar 未请求" if not gs else "Google Scholar 部分或全部请求未成功，见来源状态"
         rows.append(
             ("灰色文献", reason,
              "手动 Google Scholar / 百度学术",
@@ -1008,7 +1118,7 @@ def build_gaps(merged, statuses, q, args):
         )
     if core_bad:
         rows.append(
-            ("学位论文 / 机构库", "CORE 本次未返回结果",
+            ("学位论文 / 机构库", "CORE 部分或全部请求未成功",
              "各校图书馆学位论文库、CORE 官网", '"%s"' % q[:60])
         )
     y = date.today().year
@@ -1036,14 +1146,19 @@ def fmt_authors(a):
 
 def render(merged, statuses, q, args, cfg, con):
     fmt = args.format
+    if getattr(args, "preview", 0):
+        for i, r in enumerate(merged[:args.preview], 1):
+            eprint(i, r.get("title") or r.get("doi"))
     if fmt == "csv":
         write_csv(merged, args.out)
         return
     if fmt == "json":
         payload = {
             "query": q,
+            "litsearch_version": VERSION,
             "generated": datetime.now().isoformat(timespec="seconds"),
             "count": len(merged),
+            "audit": getattr(args, "audit", {}),
             "statuses": statuses,
             "gaps": [dict(zip(["gap", "reason", "where", "query"], g))
                      for g in build_gaps(merged, statuses, q, args)],
@@ -1058,7 +1173,10 @@ def render(merged, statuses, q, args, cfg, con):
     L.append("")
     L.append("- 生成时间：%s" % datetime.now().strftime("%Y-%m-%d %H:%M"))
     L.append("- 时间窗：%s ~ %s" % (args.since or "不限", args.until or "不限"))
-    L.append("- 去重后：**%d 篇**" % len(merged))
+    L.append("- 去重后 %d 篇，本次输出 **%d 篇**" % (
+        getattr(args, "audit", {}).get("deduplicated", len(merged)), len(merged)))
+    for issue in getattr(args, "audit", {}).get("input_issues", []):
+        L.append("- 输入不完整：" + issue)
     L.append("")
     L.append("## 文献清单")
     L.append("")
@@ -1106,7 +1224,7 @@ def render(merged, statuses, q, args, cfg, con):
     L.append("|---|---|---|---|---|")
     for s in statuses:
         L.append("| %s | %s | %d | %ss | %s |" % (
-            s["label"], "✅" if s["ok"] else "❌", s["n"], s["secs"],
+            s["label"], s.get("state") or ("✅" if s["ok"] else "❌"), s["n"], s["secs"],
             (s.get("msg") or "").replace("|", "/")[:80]))
     L.append("")
     n_abs = getattr(args, "abstracts", 0) or 0
@@ -1140,10 +1258,7 @@ def emit(text, path):
             with open(path, "w", encoding="utf-8-sig") as fh:
                 fh.write(text)
         except OSError as e:
-            eprint("[错误] 无法写入 %s (%s)" % (path, e))
-            eprint("提示：把 --out 指到当前工作目录，或换一个有写权限的路径。")
-            sys.stdout.write(text + "\n")
-            return
+            raise SystemExit("无法写入 %s (%s)" % (path, e))
         out("已写入：%s" % path)
     else:
         out(text)
@@ -1193,135 +1308,425 @@ def write_csv(recs, path):
 
 
 def cmd_expand(args, cfg):
-    con = db()
+    """Keep the old list return value, with all citation paths on each work."""
     doi = norm_doi(args.doi)
-    if not doi:
-        raise SystemExit("需要 --doi")
     cap = args.max or 50
-    forward, backward = [], []
-
-    if "openalex" in (args.sources or "openalex,opencitations").split(","):
-        try:
-            w = http("https://api.openalex.org/works/https://doi.org/" + doi,
-                     {"api_key": cfg["openalex_api_key"]} if cfg.get("openalex_api_key") else None,
-                     cfg=cfg, timeout=int(cfg["limits"]["timeout_sec"]))
-            oid = (w.get("id") or "").rsplit("/", 1)[-1]
-            if args.direction in ("both", "forward") and oid:
-                d = http("https://api.openalex.org/works",
-                         dict({"filter": "cites:" + oid,
-                               "per_page": min(cap, 100),
-                               "select": "id,doi,display_name,publication_year,"
-                                         "cited_by_count,primary_location,open_access"},
-                              **({"api_key": cfg["openalex_api_key"]} if cfg.get("openalex_api_key") else {})),
-                         cfg=cfg, timeout=int(cfg["limits"]["timeout_sec"]))
-                for it in d.get("results", []):
-                    forward.append(mkrec(
-                        title=it.get("display_name") or "",
-                        year=it.get("publication_year"),
-                        doi=it.get("doi"),
-                        cited=it.get("cited_by_count"),
-                        venue=((it.get("primary_location") or {}).get("source") or {}).get("display_name", ""),
-                        oa={"is_oa": bool((it.get("open_access") or {}).get("is_oa")),
-                            "status": (it.get("open_access") or {}).get("oa_status", ""),
-                            "url": ""},
-                        source=["openalex"]))
-            if args.direction in ("both", "backward"):
-                refs = (w.get("referenced_works") or [])[:cap]
-                ids = [x.rsplit("/", 1)[-1] for x in refs]
-                for i in range(0, len(ids), 50):
-                    chunk = ids[i:i + 50]
-                    d = http("https://api.openalex.org/works",
-                             dict({"filter": "openalex_id:" + "|".join(chunk),
-                                   "per_page": 50,
-                                   "select": "id,doi,display_name,publication_year,"
-                                             "cited_by_count,primary_location,open_access"},
-                                  **({"api_key": cfg["openalex_api_key"]} if cfg.get("openalex_api_key") else {})),
-                             cfg=cfg, timeout=int(cfg["limits"]["timeout_sec"]))
-                    for it in d.get("results", []):
-                        backward.append(mkrec(
-                            title=it.get("display_name") or "",
-                            year=it.get("publication_year"),
-                            doi=it.get("doi"),
-                            cited=it.get("cited_by_count"),
-                            venue=((it.get("primary_location") or {}).get("source") or {}).get("display_name", ""),
-                            source=["openalex"]))
-        except Exception as e:
-            eprint("[warn] OpenAlex expand 失败:", e)
-
-    if "opencitations" in (args.sources or "openalex,opencitations").split(","):
-        for direction, bucket in (("forward", forward), ("backward", backward)):
-            if args.direction not in ("both", direction):
-                continue
-            ep = "citations" if direction == "forward" else "references"
+    sources = [s.strip() for s in (args.sources or "openalex,opencitations").split(",")]
+    if not doi or cap < 1 or set(sources) - {"openalex", "opencitations"}:
+        raise SystemExit("请检查 DOI、数量和引文来源")
+    timeout = int(cfg["limits"]["timeout_sec"])
+    directions = ["forward", "backward"] if args.direction == "both" else [args.direction]
+    records, statuses = [], []
+    con = db() if "openalex" in sources else None
+    encoded = urllib.parse.quote(doi, safe="/")
+    for name in sources:
+        if name == "openalex":
+            seed_error = None
             try:
-                d = http("https://opencitations.net/index/api/v1/%s/%s" % (ep, doi),
-                         cfg=cfg, timeout=int(cfg["limits"]["timeout_sec"]))
-                for item in d[:cap]:
-                    other = item.get("citing") if direction == "forward" else item.get("cited")
-                    other = norm_doi(other)
-                    if not other or other == doi:
-                        continue
-                    bucket.append(mkrec(doi=other, title=OPENCITATIONS_DOI_ONLY,
-                                        source=["opencitations"]))
-            except Exception as e:
-                eprint("[warn] OpenCitations %s 失败: %s" % (direction, e))
-
-    merged = dedupe(forward + backward)
-    out("种子 DOI: %s" % doi)
-    out("前向（谁引用它，可能重复）: %d；后向（它引用了谁）: %d；去重后 %d"
-        % (len(forward), len(backward), len(merged)))
-    out("")
-    out("| # | 方向 | 年份 | 标题 | DOI | 被引 | 源 |")
-    out("|---|---|---|---|---|---|---|")
-    for i, r in enumerate(merged, 1):
-        direction = "前向" if r in forward else "后向"
-        out("| %d | %s | %s | %s | %s | %s | %s |" % (
-            i, direction, r.get("year") or "", (r.get("title") or "")[:100],
-            r.get("doi") or "", r.get("cited") if r.get("cited") is not None else "",
-            ",".join(r.get("source") or [])))
+                bump_usage(con, "openalex", date.today().isoformat())
+                seed = http("https://api.openalex.org/works/https://doi.org/" + encoded,
+                            {"api_key": cfg["openalex_api_key"]} if cfg.get("openalex_api_key") else {},
+                            cfg=cfg, timeout=timeout)
+                oid = seed["id"].rsplit("/", 1)[-1]
+            except Exception as exc:
+                seed_error = exc
+        for direction in directions:
+            start = time.monotonic()
+            rows, msg, total = [], "", None
+            try:
+                if name == "opencitations":
+                    ep, field = ("citations", "citing") if direction == "forward" else ("references", "cited")
+                    data = http("https://opencitations.net/index/api/v1/%s/%s" % (ep, encoded),
+                                cfg=cfg, timeout=timeout)
+                    total = len(data)
+                    for item in data[:cap]:
+                        other = norm_doi(item[field])
+                        if other and other != doi:
+                            rows.append(mkrec(doi=other, title=OPENCITATIONS_DOI_ONLY, source=[name]))
+                elif seed_error:
+                    raise seed_error
+                elif direction == "forward":
+                    meta = {}
+                    rows = src_openalex("", None, None, cap, cfg, con, meta=meta, work_filter="cites:" + oid)
+                    total = meta["total"]
+                else:
+                    refs = seed["referenced_works"] or []
+                    total = len(refs)
+                    ids = [v.rsplit("/", 1)[-1] for v in refs[:cap]]
+                    for i in range(0, len(ids), 50):
+                        rows.extend(src_openalex("", None, None, 50, cfg, con,
+                                                 work_filter="openalex_id:" + "|".join(ids[i:i+50])))
+                if total is not None and len(rows) < min(total, cap, 100 if direction == "forward"
+                                                        and name == "openalex" else cap):
+                    msg = "部分引文未返回"
+            except Exception as exc:
+                msg = safe_error(exc, cfg) or type(exc).__name__
+            if msg:
+                eprint("[warn]", name, direction, msg)
+                state = "partial" if rows else "failed"
+            elif (total is not None and total > len(rows)) or (total is None and len(rows) >= min(cap, 100)):
+                state = "truncated"
+            else:
+                state = "success" if rows else "zero"
+            statuses.append(dict(name=name, label=name + "/" + direction, seed=doi,
+                                 direction=direction, n=len(rows), total=total, state=state,
+                                 ok=not msg, msg=msg, secs=round(time.monotonic()-start, 2)))
+            for i, r in enumerate(rows, 1):
+                r["edges"] = [dict(seed=doi, direction=direction, source=name, state=state,
+                                   position=i, doi=r["doi"], title=r["title"], id=r["id"])]
+            records.extend(rows)
+    merged = dedupe(records)
+    if getattr(args, "format", "md") == "json":
+        output_counts(args, len(records), len(merged), len(merged))
+        render(merged, statuses, "expand %s %s" % (doi, args.direction), args, cfg, con)
+    else:
+        lines = ["种子 DOI: %s，去重后 %d 条" % (doi, len(merged))]
+        lines += ["%s %s %d %s" % (s["label"], s["state"], s["n"], s["msg"]) for s in statuses]
+        lines.extend(["| # | 方向 | 年份 | 标题 | DOI | 被引 | 源 |", "|---|---|---|---|---|---|---|"])
+        for i, r in enumerate(merged, 1):
+            dirs = {x["direction"] for x in r["edges"]}
+            lines.append("| %d | %s | %s | %s | %s | %s | %s |" % (
+                i, "/".join(label for k, label in (("forward", "前向"), ("backward", "后向")) if k in dirs),
+                r.get("year") or "", r["title"].replace("|", "/"), r["doi"],
+                r["cited"] if r.get("cited") is not None else "", ",".join(r["source"])))
+        emit("\n".join(lines), getattr(args, "out", None))
     return merged
+
+
+def paths(spec):
+    files = []
+    for part in spec.split(","):
+        part = part.strip()
+        if part:
+            files.extend([part] if Path(part).is_file() else sorted(glob.glob(part)) or [part])
+    if not files:
+        raise SystemExit("未提供输入文件")
+    return list(dict.fromkeys(files))
+
+
+def check_output(target, inputs):
+    if target and any(Path(target).resolve() == Path(f).resolve() or
+                      (Path(target).exists() and Path(f).exists() and os.path.samefile(target, f))
+                      for f in inputs):
+        raise SystemExit("输出不能覆盖输入，请指定新文件")
+
+
+def read_result(path):
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        if (not isinstance(data, dict) or not isinstance(data.get("records"), list)
+                or any(not isinstance(r, dict) for r in data["records"])
+                or data.get("count", len(data["records"])) != len(data["records"])):
+            raise ValueError("records 格式或 count 不匹配")
+        return data
+    except (OSError, ValueError) as exc:
+        raise ValueError("%s: %s" % (path, exc)) from exc
+
+
+def input_issues(f, data):
+    audit = data.get("audit") or {}
+    issues = list(audit.get("input_issues", []))
+    if audit.get("truncated"):
+        issues.append(f + " 已截断")
+    return issues
 
 
 def cmd_merge(args, cfg):
-    """Merge several --format json results into one deduped list."""
-    con = db()
-    files = [x.strip() for x in args.input.split(",") if x.strip()]
-    recs, statuses, queries = [], [], []
+    files = paths(args.input)
+    check_output(args.out, files)
+    recs, statuses, queries, issues = [], [], [], []
     for f in files:
         try:
-            with open(f, encoding="utf-8-sig") as fh:
-                d = json.load(fh)
-        except Exception as e:  # noqa: BLE001
-            eprint("[warn] 读不了 %s: %s" % (f, e))
+            data = read_result(f)
+        except ValueError as exc:
+            issues.append(str(exc))
             continue
-        recs.extend(d.get("records") or [])
-        if d.get("query"):
-            queries.append(str(d["query"]))
-        for s in (d.get("statuses") or []):
+        issues.extend(input_issues(f, data))
+        query = str(data.get("query") or "")
+        if query:
+            queries.append(query)
+        seed = re.match(r"expand (\S+) (forward|backward)\b", query)
+        for i, r in enumerate(data["records"], 1):
+            if not (r.get("title") or "").strip() and not norm_doi(r.get("doi")):
+                issues.append("%s #%d 缺题名及 DOI" % (f, i))
+                continue
+            origin = dict(file=f, row=i, source=r.get("source"), query=query,
+                          doi=r.get("doi"), id=r.get("id"), title=r.get("title"))
+            if seed:
+                origin.update(seed=seed[1], direction=seed[2])
+            r.setdefault("origins", []).append(origin)
+            r.setdefault("raw_rows", []).append([f, i])
+            if not r.get("source"):
+                r["source"] = []
+            elif isinstance(r["source"], str):
+                r["source"] = [r["source"]]
+            recs.append(r)
+        for s in data.get("statuses") or []:
             s = dict(s)
-            s["label"] = "%s@%s" % (s.get("label", "?"), os.path.basename(f))
+            s.setdefault("name", str(s.get("label") or "unknown").lower().replace(" ", "_"))
+            s["label"] = "%s@%s" % (s.get("label", s["name"]), os.path.basename(f))
+            if "ok" not in s:
+                s.update(ok=False, state="unknown")
+            s.setdefault("n", 0)
+            s.setdefault("secs", "?")
+            s.setdefault("state", ("success" if s.get("n") else "zero") if s.get("ok") else "failed")
             statuses.append(s)
+    for issue in issues:
+        eprint("[warn] 输入不完整", issue)
+    if not recs and issues:
+        raise SystemExit("无有效记录")
     merged = dedupe(recs)
-    merged.sort(key=lambda r: (type_rank(r.get("type")),
-                               -(r.get("cited") or 0),
-                               -(r.get("year") or 0)))
+    merged.sort(key=lambda r: (type_rank(r.get("type")), -(r.get("cited") or 0), -(r.get("year") or 0)))
+    unique = len(merged)
     if args.limit_out:
-        merged = merged[: args.limit_out]
-    enrich_journals(merged, cfg, con)
-
-    class _A:
-        pass
-
-    a = _A()
-    a.since = None
-    a.until = None
-    a.format = args.format
-    a.out = args.out
-    a.abstracts = args.abstracts
-    a.limit_out = args.limit_out
-    render(merged, statuses, " | ".join(queries) if queries else "合并结果",
-           a, cfg, con)
+        merged = merged[:args.limit_out]
+    output_counts(args, len(recs), unique, len(merged), issues)
+    con = None
+    if not getattr(args, "offline", False):
+        con = db()
+        enrich_journals(merged, cfg, con)
+    args.since = args.until = None
+    render(merged, statuses, " | ".join(queries) if queries else "合并结果", args, cfg, con)
     return merged
+
+
+def source_key(r):
+    if not r.get("id"):
+        return ""
+    source = r.get("source") or []
+    if isinstance(source, list):
+        source = source[0] if source else ""
+    if not source and not str(r["id"]).startswith(("https://", "http://")):
+        return ""
+    return "source:%s:%s" % (source, r["id"])
+
+
+def record_key(r, file, i):
+    doi = norm_doi(r.get("doi"))
+    if doi:
+        return "doi:" + doi
+    if source_key(r):
+        return source_key(r)
+    origin = next(iter(r.get("raw_rows") or []), [file, i])
+    value = json.dumps([origin, r.get("title"), r.get("year")])
+    return "local:" + hashlib.sha256(value.encode()).hexdigest()[:24]
+
+
+def save_result(data, path):
+    data["count"] = len(data["records"])
+    data["litsearch_version"] = VERSION
+    Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8-sig")
+    out("已写入 %s，共 %d 条" % (path, data["count"]))
+
+
+def cmd_compare(args):
+    histories = paths(args.history)
+    check_output(args.out, [args.input] + histories)
+    data = read_result(args.input)
+    issues = input_issues(args.input, data)
+    by_doi, by_title, by_id = defaultdict(list), defaultdict(list), defaultdict(list)
+    for f in histories:
+        try:
+            old = read_result(f)
+        except ValueError as exc:
+            issues.append(str(exc))
+            continue
+        issues.extend(input_issues(f, old))
+        for i, r in enumerate(old["records"], 1):
+            ref = dict(file=f, row=i, doi=norm_doi(r.get("doi")), title=r.get("title"), id=r.get("id"))
+            if ref["doi"]:
+                by_doi[ref["doi"]].append(ref)
+            ref["source_key"] = source_key(r)
+            if ref["source_key"]:
+                by_id[ref["source_key"]].append(ref)
+            title = norm_title(ref["title"])
+            if title:
+                by_title[title].append(ref)
+            if not (ref["doi"] or title or ref["source_key"]):
+                issues.append("%s #%d 无法识别" % (f, i))
+    counts = Counter()
+    for i, r in enumerate(data["records"], 1):
+        doi, title = norm_doi(r.get("doi")), norm_title(r.get("title"))
+        hits = [dict(ref, reason="doi") for ref in by_doi.get(doi, [])]
+        review = []
+        for ref in by_id.get(source_key(r), []):
+            if doi and ref["doi"]:
+                if doi != ref["doi"]:
+                    review.append(dict(ref, reason="id_doi_conflict"))
+            else:
+                hits.append(dict(ref, reason="source_id"))
+        for ref in by_title.get(title, []):
+            if (doi and doi == ref["doi"]) or (source_key(r) and source_key(r) == ref["source_key"]):
+                continue
+            reason = "same_title_other_doi" if doi and ref["doi"] else "title_only"
+            review.append(dict(ref, reason=reason))
+        state = "overlap" if hits else "review" if any(
+            m["reason"] != "same_title_other_doi" for m in review) else "unknown" if issues else "new"
+        if not (title or doi or source_key(r)):
+            state = "review"
+        counts[state] += 1
+        r["comparison"] = dict(key=record_key(r, args.input, i), status=state, matches=hits, review=review)
+    data["comparison"] = dict(histories=histories, complete_inputs=not issues, issues=issues,
+                              counts=dict(counts), flagged=sum(bool(r["comparison"]["review"]) for r in data["records"]))
+    for issue in issues:
+        eprint("[warn] 比对范围不完整", issue)
+    save_result(data, args.out)
+    out(dict(counts))
+
+
+def present(value):
+    return bool(value.strip()) if isinstance(value, str) else value is not None and value != [] and value != {}
+
+
+def doi_batches(dois):
+    batch = []
+    for doi in dois:
+        if batch and (len(batch) == 30 or len(urllib.parse.quote("|".join(batch + [doi]))) > 1500):
+            yield batch
+            batch = []
+        batch.append(doi)
+    if batch:
+        yield batch
+
+
+def cmd_enrich(args, cfg):
+    check_output(args.out, [args.input] + ([args.lookup] if args.lookup else []))
+    data = read_result(args.input)
+    rows = data["records"]
+    requested = sorted({norm_doi(r.get("doi")) for r in rows
+                        if not present(r.get("abstract")) and norm_doi(r.get("doi"))})
+    sources, attempts, failed = defaultdict(list), [], set()
+    if args.lookup:
+        ref = read_result(args.lookup)
+        for i, r in enumerate(ref["records"], 1):
+            sources[norm_doi(r.get("doi"))].append((r, dict(file=args.lookup, row=i)))
+        attempts.append(dict(file=args.lookup, issues=input_issues(args.lookup, ref),
+                             statuses=ref.get("statuses", [])))
+    elif requested:
+        con = db()
+        eligible = [d for d in requested if re.fullmatch(r"10\.\d+/\S+", d) and
+                    not any(c in d for c in "|,") and len(urllib.parse.quote(d)) <= 1500]
+        failed.update(set(requested) - set(eligible))
+        for batch in doi_batches(eligible):
+            start = time.monotonic()
+            try:
+                found = src_openalex("", None, None, len(batch), cfg, con,
+                                     work_filter="doi:" + "|".join(batch))
+                for r in found:
+                    if r["doi"] in batch:
+                        sources[r["doi"]].append((r, dict(source="openalex", id=r.get("id"))))
+                missing = [d for d in batch if d not in sources]
+                attempts.append(dict(requested=batch, missing=missing, state="zero" if len(missing) == len(batch)
+                                     else "partial" if missing else "success"))
+            except Exception as exc:
+                failed.update(batch)
+                attempts.append(dict(requested=batch, state="failed", msg=safe_error(exc, cfg)))
+            attempts[-1]["secs"] = round(time.monotonic() - start, 2)
+    counts = Counter()
+    for r in rows:
+        doi = norm_doi(r.get("doi"))
+        if present(r.get("abstract")):
+            state = "existing"
+        elif not doi:
+            state = "no_doi"
+        elif doi in failed:
+            state = "failed_or_unsupported"
+        elif not sources[doi]:
+            state = "not_returned"
+        else:
+            for src, origin in sources[doi]:
+                for key in ("title", "abstract", "authors", "venue", "year", "url", "type", "cited", "oa"):
+                    val, old = src.get(key), r.get(key)
+                    if not present(val) or val == old or val == OPENCITATIONS_DOI_ONLY:
+                        continue
+                    if not present(old) or old == OPENCITATIONS_DOI_ONLY:
+                        r.setdefault("field_updates", []).append(dict(field=key, previous=old, origin=origin))
+                        r[key] = val
+                    else:
+                        r.setdefault("conflicts", []).append(dict(field=key, alternative=val, origin=origin))
+            state = "filled" if present(r.get("abstract")) else "missing_abstract"
+        counts[state] += 1
+        r["enrichment_state"] = state
+        if "abstract_status" in r:
+            r["abstract_status"] = "有摘要" if present(r.get("abstract")) else "无法判断"
+    data["enrichment"] = dict(requested=requested, counts=dict(counts), attempts=attempts,
+                              remaining=sum(not present(r.get("abstract")) for r in rows))
+    save_result(data, args.out)
+    out(dict(counts))
+
+
+def single_line(value):
+    return " ".join(str(value).split()) if value is not None else ""
+
+
+def bib_escape(value):
+    special = {"\\": r"\textbackslash{}", "~": r"\textasciitilde{}", "^": r"\textasciicircum{}"}
+    return "".join(special.get(c, "\\" + c if c in "#$%&_{}" else c) for c in single_line(value))
+
+
+def bibliography(r, fmt, key):
+    kind = r.get("type") or ""
+    ris, bib = {
+        "proceedings-article": ("CPAPER", "inproceedings"), "conference-paper": ("CPAPER", "inproceedings"),
+        "dataset": ("DATA", "misc"), "report": ("RPRT", "techreport"),
+        "book-chapter": ("CHAP", "incollection"), "book": ("BOOK", "book"),
+        "monograph": ("BOOK", "book"), "dissertation": ("THES", "phdthesis"),
+        "article": ("JOUR", "article"), "journal-article": ("JOUR", "article"),
+        "review": ("JOUR", "article"), "data-paper": ("JOUR", "article")
+    }.get(kind, ("GEN", "misc"))
+    title = r.get("title") if r.get("title") != OPENCITATIONS_DOI_ONLY else ""
+    authors = [single_line(a) for a in (r.get("authors") or []) if present(a)]
+    venue = r.get("venue")
+    doi = norm_doi(r.get("doi"))
+    if fmt == "ris":
+        fields = [("TY", ris), ("TI", title)] + [("AU", a) for a in authors]
+        fields.extend([("PY", r.get("year")), ("JO" if ris == "JOUR" else "T2", venue),
+                       ("DO", doi), ("UR", r.get("url")), ("AB", r.get("abstract"))])
+        return "\n".join("%s  - %s" % (k, single_line(v)) for k, v in fields if present(v)) + "\nER  -\n"
+    venue_key = "journal" if bib == "article" else "booktitle" if bib in ("inproceedings", "incollection") else "howpublished"
+    fields = [("title", title), ("year", r.get("year")), (venue_key, venue),
+              ("doi", doi), ("url", r.get("url")), ("abstract", r.get("abstract"))]
+    lines = ["  %s = {%s}" % (k, bib_escape(v)) for k, v in fields if present(v)]
+    if authors:
+        names = ["{" + bib_escape(a) + "}" if re.search(r"\band\b", a, re.I) else bib_escape(a) for a in authors]
+        lines.append("  author = {%s}" % " and ".join(names))
+    return "@%s{%s,\n%s\n}\n" % (bib, key, ",\n".join(lines))
+
+
+def cmd_export(args):
+    check_output(args.out, [args.input])
+    data = read_result(args.input)
+    if args.only_new and not data.get("comparison", {}).get("complete_inputs"):
+        raise SystemExit("--only-new 需要输入完整的比对结果")
+    entries = []
+    for i, r in enumerate(data["records"], 1):
+        cmp = r.get("comparison", {})
+        if args.only_new and cmp.get("status") != "new":
+            continue
+        key = cmp.get("key") or record_key(r, args.input, i)
+        if args.format == "reading":
+            esc = lambda v: single_line(v).replace("|", r"\|")
+            status = {"new": "未匹配", "overlap": "旧库重合", "review": "待核实",
+                      "unknown": "输入不完整"}.get(cmp.get("status"), "")
+            if any(m["reason"] == "same_title_other_doi" for m in cmp.get("review", [])):
+                status += "（同题异 DOI，需核对版本）"
+            elif cmp.get("review") or r.get("merge_review"):
+                status += "（需复核）"
+            entries.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % tuple(map(esc, (
+                r.get("rank", i), key, r.get("title"), status,
+                "待筛" if present(r.get("abstract")) else "缺摘要，无法判断",
+                r.get("priority_reason"), r.get("question"), r.get("url"), "", ""))))
+        else:
+            token = hashlib.sha256(key.encode()).hexdigest()[:12]
+            entries.append(bibliography(r, args.format, "ls%s_%d" % (token, i)))
+    if not entries:
+        raise SystemExit("没有可导出记录，--only-new 需先比对且有新增记录")
+    if args.format == "reading":
+        entries[:0] = ["# 精读候选", "", "来源文件 " + args.input, "",
+                       "| 原序号 | 标识 | 题名 | 旧库比对 | 筛选 | 为什么读 | 待核问题 | 链接 | 证据位置 | 阅读结论 |",
+                       "|---|---|---|---|---|---|---|---|---|---|"]
+    Path(args.out).write_text("\n".join(entries) + "\n", encoding="utf-8")
+    out("已导出 %d 条至 %s" % (len(entries) - (6 if args.format == "reading" else 0), args.out))
 
 
 def cmd_digest(args, cfg):
@@ -1367,6 +1772,10 @@ def cmd_digest(args, cfg):
     for i, r in enumerate(shown, 1):
         ab = clean(r.get("abstract") or "")
         oa = (r.get("oa") or {})
+        if r.get("rank") or r.get("comparison"):
+            cmp = r.get("comparison") or {}
+            out("原序号 %s | %s | %s%s" % (r.get("rank", "—"), cmp.get("key", ""),
+                                          cmp.get("status", ""), " | 需复核" if cmp.get("review") else ""))
         out("[%d] %s | %s | IF≈%s | 被引 %s (%s/年) | OA:%s" % (
             i, r.get("year") or "—", (r.get("venue") or "—")[:48],
             r.get("jif") if r.get("jif") is not None else "—",
@@ -1379,6 +1788,8 @@ def cmd_digest(args, cfg):
             out("    " + ab[: args.chars] + ("..." if len(ab) > args.chars else ""))
         else:
             out("    （无摘要，需看原文或换源）")
+            if r.get("snippet"):
+                out("    检索片段，仅作线索：" + r["snippet"][:args.chars])
         out("")
     return None
 
@@ -1407,7 +1818,7 @@ def cmd_oa(args, cfg):
                 d, "是" if r.get("is_oa") else "否", r.get("oa_status") or "—",
                 best.get("url_for_pdf") or best.get("url") or "—"))
         except Exception as e:
-            out("| %s | ? | 查询失败 | %s |" % (d, str(e)[:60]))
+            out("| %s | ? | 查询失败 | %s |" % (d, safe_error(e, cfg)[:60]))
     return None
 
 
@@ -1517,12 +1928,15 @@ def main(argv=None):
     s.add_argument("--format", default="md", choices=["md", "csv", "json"])
     s.add_argument("--out", default=None, help="输出文件路径")
     s.add_argument("--timeout", type=int, default=0)
+    s.add_argument("--page-size", type=int, default=100, help="OpenAlex/Crossref 单页数，最多 10 页，--max 为每源总上限")
 
     e = sub.add_parser("expand", help="引文雪球（基于一个 DOI）")
     e.add_argument("--doi", required=True)
     e.add_argument("--direction", default="both", choices=["both", "forward", "backward"])
     e.add_argument("--max", type=int, default=50)
     e.add_argument("--sources", default="openalex,opencitations")
+    e.add_argument("--format", choices=["md", "json"], default="md")
+    e.add_argument("--out")
 
     m = sub.add_parser("merge", help="合并多份 --format json 的结果并去重")
     m.add_argument("--input", required=True, help="逗号分隔的 json 文件路径")
@@ -1530,6 +1944,22 @@ def main(argv=None):
     m.add_argument("--abstracts", type=int, default=0)
     m.add_argument("--format", default="md", choices=["md", "csv", "json"])
     m.add_argument("--out", default=None)
+    m.add_argument("--offline", action="store_true", help="离线合并，跳过期刊指标联网查询")
+    for parser in (s, m):
+        parser.add_argument("--preview", type=int, default=0, help="在标准错误流预览前 N 条题名，不改变输出")
+
+    compare = sub.add_parser("compare", help="离线比对旧库，不修改原文件")
+    compare.add_argument("--history", required=True, help="逗号分隔的历史 JSON，支持通配符")
+    enrich = sub.add_parser("enrich", help="按 DOI 补缺摘要及书目信息")
+    mode = enrich.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--lookup", help="只读本地回填 JSON，完全离线")
+    mode.add_argument("--openalex", action="store_true", help="联网批量查询缺摘要的 DOI")
+    export = sub.add_parser("export", help="导出 RIS、BibTeX 或精读表")
+    export.add_argument("--format", choices=["ris", "bibtex", "reading"], required=True)
+    export.add_argument("--only-new", action="store_true", help="只导出 compare 标记的新增")
+    for parser in (compare, enrich, export):
+        parser.add_argument("--input", required=True, help="一份检索或合并 JSON")
+        parser.add_argument("--out", required=True, help="另存输出路径")
 
     dg = sub.add_parser("digest", help="输出摘要速览，供 AI 做相关性分级")
     dg.add_argument("--input", required=True, help="search/merge 产出的 json")
@@ -1552,6 +1982,8 @@ def main(argv=None):
     sub.add_parser("setup", help="在本机创建空配置，保留已有文件")
 
     args = p.parse_args(argv)
+    if any(getattr(args, k, 0) < 0 for k in ("preview", "limit_out", "max", "timeout")):
+        p.error("数量与超时不能为负数")
     if not args.cmd:
         p.print_help()
         return 0
@@ -1566,6 +1998,16 @@ def main(argv=None):
         cmd_expand(args, cfg)
     elif args.cmd == "merge":
         cmd_merge(args, cfg)
+    elif args.cmd in ("compare", "enrich", "export"):
+        try:
+            if args.cmd == "compare":
+                cmd_compare(args)
+            elif args.cmd == "enrich":
+                cmd_enrich(args, cfg)
+            else:
+                cmd_export(args)
+        except (OSError, ValueError) as exc:
+            p.error(str(exc))
     elif args.cmd == "digest":
         cmd_digest(args, cfg)
     elif args.cmd == "oa":

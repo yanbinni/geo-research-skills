@@ -6,31 +6,33 @@
 
 | 技能 | 目录 | 定位 | 当前状态 |
 | --- | --- | --- | --- |
-| **litsearch** | [litsearch](litsearch/) | 多源英文学术文献检索、去重汇总与基于摘要的相关性分级 | ✅ 常用稳定 |
-| **geo-scientific-figures** | [geo-scientific-figures](geo-scientific-figures/) | 地理、遥感与地学统计出版级 Python 静态制图（PNG / 按需纯矢量与混合 SVG） | ✅ 核心常用 / 2026-12-19 增量功能待实战优化 |
-| **dot-staged-delegation** | [dot-staged-delegation](dot-staged-delegation/) | 单机/跨机多阶段持续委派与 dot 巡检接力（工作区盘点、启动引导、外发授权边界、有界自治探索、独立复核与断点恢复） | 🆕 试用中（v1.1.0 已过 27 项离线测试；新版真实巡检与外发审批待实测） |
+| **litsearch** | [litsearch](litsearch/) | 多源英文学术文献检索、旧库增量比对、补摘要、分级筛选与 Zotero 导出 | 核心常用（v1.1.0，35 项离线测试通过；离线增量与导出功能待实战优化） |
+| **geo-scientific-figures** | [geo-scientific-figures](geo-scientific-figures/) | 地理、遥感与地学统计出版级 Python 静态制图（PNG / 按需纯矢量与混合 SVG） | 核心常用（2026-12-19 增量版，8 组回测通过；新增功能待实战优化） |
+| **dot-staged-delegation** | [dot-staged-delegation](dot-staged-delegation/) | 单机/跨机多阶段持续委派与 dot 巡检接力（工作区盘点、启动引导、外发授权边界、有界自治探索、独立复核与断点恢复） | 试用中（v1.1.0，27 项离线测试通过；新版真实巡检与外发审批待实测） |
 
 ## 技能简介
 
-### 1. [litsearch](litsearch/) — 多源英文学术文献检索
+### 1. [litsearch](litsearch/) — 多源英文学术文献检索与清单管理
 
-一个运行在本机的**零第三方依赖** Python 文献检索与整理工具，适用于做英文文献综述、查某研究方向代表性论文、整理参考文献清单以及核查论文开放获取（OA）状态。
+> **litsearch v1.1.0 · 核心常用**  
+> 运行在本机的零第三方依赖 Python 文献检索与清单管理工具，适用于英文文献综述检索、代表性论文追踪、旧库增量补检、开放获取（OA）核查及 Zotero 导出。
 
-- **多源聚合与去重**：内置 OpenAlex、Crossref、DOAJ、CORE、arXiv、USGS、NASA NTRS、Unpaywall 等免费源，并可选接入 Google Scholar（SerpApi / SearchApi）与 OpenCitations，自动去重合并。
-- **诚实覆盖缺口报告**：每次检索均输出各数据源状态，明确标示失败或跳过的来源，不假装完整。
-- **结构化检索与分级流**：支持将中文问题拆分为多组英文概念块检索、依据首轮题名与摘要补检合并，并按固定标准生成**全量清单 + AI 基于摘要筛选的高价值清单 + 反向漏检提醒**。
-- **详细说明**：见 [litsearch/SKILL.md](litsearch/SKILL.md) 与 [配置指南](litsearch/INSTALL.md)。
+- **多源聚合与去重**：内置 OpenAlex、Crossref、DOAJ、CORE、arXiv、USGS、NASA NTRS、Unpaywall 等免费源，并可选接入 Google Scholar（SerpApi / SearchApi，额度充足时对核心检索式启用）与 OpenCitations；按规范化 DOI 与题名合并去重，并如实输出各数据源状态与覆盖缺口，不假装完整。
+- **结构化检索与证据分级**：支持将中文问题拆分为多组英文概念块检索、依据首轮题名与摘要补检合并，按固定标准生成**全量清单 + AI 基于摘要具体内容筛选的高价值清单 + 反向漏检提醒**。
+- **离线清单维护与导出（v1.1.0 新增）**：支持新旧库逐条增量比对、按 DOI 离线补全摘要，以及导出兼容 Zotero 的 RIS / BibTeX 文件；处理已有清单无需重复联网检索，并与文献精读环节保持清晰边界。
+- **验证边界**：核心多源检索、去重与相关性分级已在真实课题中稳定使用；v1.1.0 新增的离线比对、补摘要与 Zotero 导出已通过 35 项离线单元测试与历史快照回测，有待在后续真实综述检索中继续验证召回与 Zotero 导入细节。
+- **详细说明与测试**：见 [litsearch/SKILL.md](litsearch/SKILL.md)、[离线工作流](litsearch/references/workflow.md)、[配置指南](litsearch/INSTALL.md)，以及 `tests/` 下的 [test_merge.py](litsearch/tests/test_merge.py) 与 [test_workflow.py](litsearch/tests/test_workflow.py)。
 
 ### 2. [geo-scientific-figures](geo-scientific-figures/) — 地理与遥感科研制图
 
-*状态：✅ 核心制图与随图脚本已在真实课题中高频验证；2026-12-17 至 12-19 的三轮增量功能已完成 8 组回测，有待在后续真实论文与答辩出图中继续实战优化。*
-
-面向地理、遥感与地球科学研究的 Python / Matplotlib 出版级静态制图技能，覆盖专题地图、遥感影像可视化、地学统计比较、精度验证与多面板组合图（不用于临时探索草图或交互式仪表盘）。
+> **geo-scientific-figures 2026-12-19 增量版 · 核心常用**  
+> 面向地理、遥感与地球科学研究的 Python / Matplotlib 出版级静态制图技能，覆盖专题地图、遥感影像可视化、地学统计比较、精度验证与多面板组合图（不用于临时探索草图或交互式仪表盘）。
 
 - **多场景 1:1 物理尺寸预设**：内置 `journal-en`（英文期刊单/1.5/双栏）、`thesis-cn`（中文毕设与大创 Word 版心、中英混排字体回退）、`slides`（组会/答辩 PPT）及 `custom`，论文图锁成品宽度、按真实投影纵横比反推高度，避免多余白边。
 - **地理、遥感与统计双轨规范**：自带工具脚本 [geo_fig_kit.py](geo-scientific-figures/scripts/geo_fig_kit.py)，提供环境体检（`doctor`）与空间数据探测（`inspect`，支持 GeoTIFF / NetCDF / Shapefile / GPKG）；覆盖中国审图合规底图红线、NoData 分级显示、感知均匀科学色表（禁用 `jet`/`rainbow`）、默认平头色条＋截尾端 `≤`/`≥` 标注、多时相 RGB 固定上下限、精度验证 1:1 密度图（共用分箱与指标框）、非对称误差带、配对差值/残差诊断，以及分段设色的分级断点敏感性检查。
 - **日常 PNG + 按需矢量/混合 SVG**：日常输出高分辨率 PNG，论文或幻灯片需要矢量交付时按图层特性选择纯矢量 SVG 或混合 SVG（影像与密集点保持栅格，边界、坐标轴、图例与文字保持可编辑矢量），并支持 SVG 结构校验。
 - **图外图注、套图一致性与可复现脚本**：明确区分图内精简读数与图外图注（Caption），规范顶部面板编号基线与多图风格统一；每次出图均在同目录保存顶部集中中文参数区的独立 `.py` 重跑脚本，成图后结合缩略图预览与源数据抽查完成 Visual QA 验收。
+- **验证边界**：核心制图与随图脚本已在真实课题中高频验证；2026-12-17 至 12-19 的三轮增量功能已完成 8 组本地回测，有待在后续真实论文与答辩出图中继续核对跨设备字体、分级敏感性与最终排版。
 - **详细说明**：见 [geo-scientific-figures/SKILL.md](geo-scientific-figures/SKILL.md)，以及 `references/` 下 [制图核心](geo-scientific-figures/references/cartography-core.md)、[遥感影像](geo-scientific-figures/references/remote-sensing.md)、[地学统计](geo-scientific-figures/references/geo-statistics.md)、[样式与导出](geo-scientific-figures/references/style-and-export.md) 与 [复合排版与验收](geo-scientific-figures/references/composite-and-qa.md)。
 
 ### 3. [dot-staged-delegation](dot-staged-delegation/) — 多阶段持续委派与巡检接力
@@ -49,21 +51,25 @@
 - **验证边界**：结构检查与 27 项离线回归测试均已通过；旧版（v1.0.1）曾完成小型双端接力，但 **v1.1.0 尚未实测真实 dot 单入口、定时首轮去重、跨对话授权识别及批量外发审批**，不等同于已通过整夜实战或可保证免审批。
 - **详细说明与测试**：见 [dot-staged-delegation/SKILL.md](dot-staged-delegation/SKILL.md)、`references/` 下 [规划与授权](dot-staged-delegation/references/planning.md)、[执行与调度](dot-staged-delegation/references/execution.md)、[验收与探索](dot-staged-delegation/references/validation.md)、[工作区与文件交接](dot-staged-delegation/references/transfer.md)，以及根目录离线黑盒测试脚本 [check_dot_delegation.py](check_dot_delegation.py)。
 
-## 快速安装
+## 快速安装与自检
 
 ### 安装 `litsearch`
 
 把下面这句话发给 Codex：
 
-> 请从 https://github.com/yanbinni/geo-research-skills 的 `litsearch` 子目录安装技能。安装后请读取该目录的 INSTALL.md，运行离线检查，并引导我在本机配置所需的数据源。
+> 请从 https://github.com/yanbinni/geo-research-skills 的 `litsearch` 子目录安装技能。安装后请在技能目录运行 `python -B litsearch.py doctor --offline` 检查版本（v1.1.0）与本机配置，并按 INSTALL.md 引导我仅配置所需的数据源。
 
-具体字段、申请入口和验证命令见 [litsearch 配置指南](litsearch/INSTALL.md)。
+具体字段、申请入口和验证命令见 [litsearch 配置指南](litsearch/INSTALL.md)。如需运行离线单元测试（35 项，仅需 Python 3 标准库），在 `litsearch/` 目录执行：
+
+```bash
+python -B -m unittest discover -s tests -v
+```
 
 ### 安装 `geo-scientific-figures`
 
 把下面这句话发给 Codex：
 
-> 请从 https://github.com/yanbinni/geo-research-skills 的 `geo-scientific-figures` 子目录安装技能。安装后请运行 `python scripts/geo_fig_kit.py doctor` 检查本机 Python 地理依赖与中英文字体。
+> 请从 https://github.com/yanbinni/geo-research-skills 的 `geo-scientific-figures` 子目录安装技能。安装后请在技能目录运行 `python scripts/geo_fig_kit.py doctor` 检查本机 Python 地理依赖与中英文字体。
 
 ### 安装 `dot-staged-delegation`
 
@@ -71,7 +77,7 @@
 
 > 请从 https://github.com/yanbinni/geo-research-skills 的 `dot-staged-delegation` 子目录安装技能。安装后请在技能目录运行 `python -B scripts/delegate.py --version`（预期输出 `dot-staged-delegation 1.1.0`）和 `python -B scripts/delegate.py --help` 确认版本与 Python 3.9+ 标准库 CLI 可用，且保留本机已有的个人设置。
 
-如需在本地克隆整个仓库后运行全量离线黑盒回归测试（27 项测试，仅需 Python 3.9+ 标准库，所有产物自动留在临时目录）：
+如需在本地克隆整个仓库后运行全量离线黑盒回归测试（27 项，仅需 Python 3.9+ 标准库，所有产物自动留在临时目录），在仓库根目录执行：
 
 ```bash
 python -B check_dot_delegation.py
@@ -80,6 +86,9 @@ python -B check_dot_delegation.py
 ## 演进说明、致谢与许可
 
 - **技能演进**：本仓库当前上线 `litsearch`、`geo-scientific-figures` 与 `dot-staged-delegation` 三项技能：
+  - `litsearch`：
+    - `v1.0.1`（2026-12-10）：确立多源聚合、DOI 感知去重、离线回归测试及 Google Scholar 必检规则（2026-12-16）。
+    - `v1.1.0`（2026-12-21 同步）：新增旧库增量比对、按 DOI 离线补摘要、Zotero 兼容的 RIS / BibTeX 导出、[离线工作流](litsearch/references/workflow.md) 与 35 项离线单元测试，并调整与精读环节的衔接边界。
   - `geo-scientific-figures`（2026-12-19 增量同步）：在核心地图、遥感与随图脚本基础上，同步了统计选图与残差/配对诊断、多时相 RGB 固定拉伸、按需纯矢量/混合 SVG 导出与结构校验、图外图注与编号基线规范、分级断点敏感性及缩略图/源数据抽查。
   - `dot-staged-delegation`：
     - `v1.0.1`（2026-12-20）：首发单双端统一流程、状态机 CLI、B/C 分级自治、通知确认及调度跳检/失联/执行故障三层解耦。

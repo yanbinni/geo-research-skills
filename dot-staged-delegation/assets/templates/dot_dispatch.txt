@@ -1,3 +1,4 @@
+本轮模型映射 {{tier_map}}。执行安排 {{assignments}}。复核和会诊用 high。派发前核实 STATUS.json 的 tier 与 planned_model（如有），缺映射按任务书核实。档位不可用或冲突时报告，不静默换档。
 巡检 {{machine}} / {{workspace}} / {{run_id}}。建排程前确认管理目录、档位模型和时区。每 {{poll_minutes}} 分钟只读该轮 STATUS.json，{{stop}} 停止新派、重试与会诊。不得写文件、判断科学验收或改标准。
 首批由指定的启动对话独占。建表无需等待状态文件。首次启动起 10 分钟内缺档或 awaiting_first_claim=true（旧版初始 revision=1、attempt=0）仅等待，即使 dispatch_next 也不派。超时在首次有效检查告警，严禁补派。已见状态后再缺档、身份冲突、启动失败或到点立即停派报告。
 新增 blocked 按阶段告警一次，仍按当前动作处理独立工作。需派发时 needs_attention=true（或旧版范围未核实）只通知用户接手，不代为授权或派发。此规则优先于 dispatch_next、重试、会诊与同批连跑。所有批次先检查时间、角色和重复派发。

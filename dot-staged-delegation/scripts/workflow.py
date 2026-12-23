@@ -56,9 +56,60 @@ def needs_attention(stage):
     return stage.get("attended", False) or stage.get("access","unknown") in ("disclose","unknown")
 
 
+TIERS = {"low": "低", "normal": "中", "high": "高"}
+
+
+def model_map(c):
+    models = c.get("models", {})
+    require(isinstance(models, dict) and set(models) <= TIERS.keys()
+            and all(isinstance(v, str) and v.strip() and v.isprintable()
+                    and "{{" not in v and len(v) <= 100 for v in models.values()),
+            "models 只接受 low、normal、high 对应的单行模型与推理档位")
+    return models
+
+
+def recommend(stage):
+    """The planner assesses the work. Never infer difficulty from runtime or size."""
+    facts = stage.get("difficulty")
+    keys = {"procedure_ready", "objective_checks", "critical_judgment"}
+    if "difficulty" in stage:
+        require(isinstance(facts, dict) and set(facts) == keys
+                and all(type(v) is bool for v in facts.values()), "difficulty 需完整填写三个布尔值")
+    else:
+        require(stage["tier"] != "auto", "自动推荐缺少 difficulty")
+    if stage["autonomy"] == "C":
+        return "high", "授权自主探索，需要比较方法并判断停止条件"
+    if not facts:
+        return stage["tier"], "沿用既定档位，缺少难度评估"
+    if facts["critical_judgment"]:
+        return "high", "涉及关键决策、复杂归因或结论可靠性"
+    if not facts["procedure_ready"]:
+        return "normal", "目标明确，需要设计或修改实现"
+    if not facts["objective_checks"]:
+        return "normal", "已有流程，仍需判断结果是否合格"
+    return "low", "已有可复用流程，结果可按固定标准验收"
+
+
+def tier_preview(c):
+    models = model_map(c)
+    rows = []
+    for stage in c["stages"]:
+        requested = stage["tier"]
+        require(requested in (*TIERS, "auto"), "未知执行档位")
+        require(stage["autonomy"] in ("B", "C") and type(stage["review"]) is bool,
+                "检查阶段自治等级和复核开关")
+        suggested, reason = recommend(stage)
+        selected = suggested if requested == "auto" else requested
+        rows.append(dict(stage=stage["id"], batch=stage["batch"], recommended=suggested,
+                         tier=selected, reason=reason, model=models.get(selected),
+                         review_tier="high" if stage["review"] else None))
+    return rows
+
+
 def validate(c):
     require(c["version"] == VERSION, "不兼容的计划版本")
     email_policy(c)
+    model_map(c)
     for key in ("workspace", "machine", "run_id"):
         identifier(c[key])
     require(c["mode"] in ("execute", "optimize", "explore"), "未知任务类型")
@@ -83,8 +134,10 @@ def validate(c):
         access_summary(s, c["stop"])
         sid, batch = identifier(s["id"]), identifier(s["batch"])
         require(sid not in stages and set(s["depends"]) <= stages, "阶段重复或依赖未排在前面")
-        require(s["autonomy"] in ("B","C") and s["tier"] in ("normal","high")
+        require(s["autonomy"] in ("B","C") and s["tier"] in tuple(TIERS)
                 and s["priority"] in ("required","enhance","optional"), "检查权限、档位或优先级")
+        if "difficulty" in s:
+            recommend(s)
         require(type(s["review"]) is bool and type(s["heavy"]) is bool and
                 type(s["minutes"]) is int and s["minutes"] > 0, "阶段需注明复核、资源和预计分钟")
         if batch in batches:
@@ -108,15 +161,30 @@ def validate(c):
 
 def prepare(plan, confirmed, dest=None, target_root=None, target_package=None, manual=False):
     require(confirmed, "先展示确认页并由用户确认")
-    c = validate(read(plan/"task_config.json"))
+    c = read(plan/"task_config.json")
+    rows = tier_preview(c)
+    automatic = any(s["tier"] == "auto" for s in c["stages"])
+    for stage, row in zip(c["stages"], rows):
+        stage["tier"] = row["tier"]
+    validate(c)
     spec = (plan/"TASK_SPEC.md").read_text(encoding="utf-8-sig")
     require(spec.strip() and "{{" not in spec, "请先填写完整任务书")
+    require(not target_package or dest, "指定接收包路径时须同时生成 ZIP")
+    if automatic:
+        # Freeze before hashing so execution never reselects an approved tier.
+        save(plan/"task_config.json", c)
+    models = model_map(c)
+    mapping = "，".join(f"{key}={label}档" + (f"（{models[key]}）" if key in models else "")
+                       for key, label in TIERS.items())
+    assignments = "、".join(row["stage"]+"="+row["tier"]+
+                           (" + high 复核" if row["review_tier"] else "") for row in rows)
     files = {k:plan/k for k in ("task_config.json","TASK_SPEC.md")}
     for name in ("dot_dispatch.txt","agent_start.txt"):
         text = (TEMPLATES/name).read_text(encoding="utf-8")
         for key in ("run_id","workspace","machine","stop","poll_minutes"):
             text = text.replace("{{"+key+"}}", str(c[key]))
         text = text.replace("{{email_policy}}", email_policy(c))
+        text = text.replace("{{tier_map}}", mapping).replace("{{assignments}}", assignments)
         save(plan/name, text)
         files[name] = plan/name
     attach = under(plan, "attachments")
@@ -128,7 +196,6 @@ def prepare(plan, confirmed, dest=None, target_root=None, target_package=None, m
     ident = {k:c[k] for k in ("run_id","workspace","machine")}
     ident["plan_sha256"] = digest(files["task_config.json"])
     ident["spec_sha256"] = digest(files["TASK_SPEC.md"])
-    require(not target_package or dest, "指定接收包路径时须同时生成 ZIP")
     result = pack(dest, "task", ident, files) if dest else ident
     # Bind the final archive digest outside the archive to avoid self-reference.
     first = c["stages"][0]
@@ -140,6 +207,7 @@ def prepare(plan, confirmed, dest=None, target_root=None, target_package=None, m
                       if s.get("access") != "local" or s.get("attended"))
     start = (f'{target_root or c["workspace"]}，{source}。首批 {first["batch"]} / '
              f'{first["id"]} / {first["tier"]}，停派 {c["stop"]}。'
+             f'首批执行模型与档位 {models.get(first["tier"], TIERS[first["tier"]]+"档，按任务书核实")}。'
              f'本轮待核对范围（不自动授权）包括 {scopes or "仅本地处理"}。')
     if direct:
         prompt = "【先给执行端，需在场或范围待核实】\n"+start+"\n"+(plan/"agent_start.txt").read_text(encoding="utf8")
@@ -270,6 +338,7 @@ def commit(run,c,d,message,advance=True):
                   tier="high" if d["role"] in ("review","consult") else s["tier"],
                   reason=d["reason"], stop=c["stop"], heavy=s["heavy"], minutes=s["minutes"],
                   heavy_stop=c.get("heavy_stop"), close=c.get("close"))
+    status["planned_model"] = c.get("models", {}).get(status["tier"])
     status["awaiting_first_claim"] = not d["attempts"] and not owner and not d["events"]
     status["blocked"] = list(d["blocked"])
     status["block_reasons"] = {e["stage"]:e["reason"] for e in d["events"]
@@ -386,7 +455,7 @@ def settle(run,c,d,result,why,evidence="",global_stop=False):
     elif result in ("error","interrupted") and not d["retries"].get(sid) and role!="consult":
         d["retries"][sid]=1
         d["action"]="resume"
-    elif result in ("quality","error") and s["tier"]!="high" and sid not in d["escalated"] and role!="consult":
+    elif result in ("quality","error") and s["tier"]!="high" and sid not in d["escalated"] and role=="execute":
         d["escalated"].append(sid)
         d.update(action="escalate", role="consult")
     else:
@@ -404,6 +473,8 @@ def append_stage(run,c,d,item,decision):
     require(s["id"] in item["depends"] and item["priority"]=="optional" and
             item["batch"] not in {i["batch"] for i in c["stages"]}, "追加实验须依赖本阶段并独立成批")
     require(item["autonomy"]=="B", "追加实验不可递归扩展")
+    if item["tier"] == "auto":
+        item["tier"] = recommend(item)[0]
     check_time(c,item)
     path=under(run/"decisions",decision)
     require(path.is_file() and path.stat().st_size, "缺少追加计划依据")

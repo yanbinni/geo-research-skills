@@ -6,6 +6,7 @@
   "mode": "execute",
   "independent": false,
   "poll_minutes": 30,
+  "models": {},
   "email": {"on_finish": false, "on_alert": false},
   "max_extra": 0,
   "stop": "SET_ISO_TIME_WITH_OFFSET",
@@ -26,7 +27,12 @@
       "batch": "B01",
       "depends": [],
       "priority": "required",
-      "tier": "normal",
+      "tier": "auto",
+      "difficulty": {
+        "procedure_ready": true,
+        "objective_checks": true,
+        "critical_judgment": false
+      },
       "autonomy": "B",
       "review": false,
       "minutes": 10,

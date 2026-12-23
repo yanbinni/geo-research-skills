@@ -4,6 +4,7 @@
   "prefer_unattended": true,
   "brief_attendance": null,
   "environment": null,
+  "low_model": null,
   "normal_model": null,
   "high_model": null,
   "poll_minutes": 30,

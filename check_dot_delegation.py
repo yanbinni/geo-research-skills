@@ -93,6 +93,92 @@ class TestSkill(unittest.TestCase):
         self.cli("plan",self.plan,"--confirmed",*args)
         return (self.plan/"launch.txt").read_text(encoding="utf8")
 
+    def test_recommend_readonly(self):
+        cases = [(True, True, False, "B", "low"), (False, True, False, "B", "normal"),
+                 (True, False, False, "B", "normal"), (True, True, True, "B", "high"),
+                 (True, True, False, "C", "high")]
+        for i, (ready, checks, critical, autonomy, expected) in enumerate(cases):
+            stage = dict(self.stage, id=f"S{i}", batch=f"B{i}", autonomy=autonomy,
+                         difficulty=dict(procedure_ready=ready, objective_checks=checks,
+                                         critical_judgment=critical), heavy=True, minutes=120)
+            self.config["stages"] = [stage]
+            path = self.plan/"task_config.json"
+            put(path, self.config)
+            before = path.read_bytes()
+            row, = self.cli("recommend", self.plan)
+            self.assertEqual((row["tier"],row["recommended"]), (expected,expected))
+            self.assertTrue(row["reason"])
+            self.assertEqual(before, path.read_bytes())
+            self.assertFalse((self.plan/"launch.txt").exists())
+
+    def test_models_and_freeze(self):
+        self.config["models"] = dict(low="L-demo",normal="M-demo",high="H-demo")
+        self.stage["review"] = True
+        self.init(True)
+        msg = (self.plan/"launch.txt").read_text(encoding="utf8")
+        self.assertTrue(all(m in msg for m in self.config["models"].values()))
+        for folder in (self.plan,self.p/"worker",self.runpath):
+            self.assertEqual(read(folder/"task_config.json")["stages"][0]["tier"],"low")
+        s = self.cli("status",self.runpath)
+        self.assertEqual((s["tier"],s["planned_model"]),("low","L-demo"))
+        self.claim()
+        put(self.output,"id\n1\n2\n")
+        s = self.act("verify","--script","first.py")
+        self.assertEqual((s["role"],s["tier"],s["planned_model"]),("review","high","H-demo"))
+        self.claim(3)
+        s = self.act("issue","--type","quality","--reason","证据不足","--writers-stopped")
+        self.assertEqual(s["action"],"pause_human")
+
+    def test_override_recommendation(self):
+        self.stage["tier"] = "normal"
+        put(self.plan/"task_config.json", self.config)
+        row, = self.cli("recommend",self.plan)
+        self.assertEqual((row["recommended"],row["tier"]),("low","normal"))
+        self.init()
+        self.assertEqual(self.cli("status",self.runpath)["tier"],"normal")
+
+    def test_legacy_tiers(self):
+        self.config.pop("models")
+        self.stage.pop("difficulty")
+        self.stage["tier"]="normal"
+        self.config["stages"].append(dict(self.stage,id="S02",batch="B02",tier="high",
+                                          outputs=["outputs/demo_01/next.csv"]))
+        self.init()
+        self.assertEqual(self.cli("status",self.runpath)["tier"],"normal")
+        self.claim()
+        put(self.output,"id\n1\n2\n")
+        self.assertEqual(self.act("verify","--script","first.py")["tier"],"high")
+
+    def test_bad_tier_inputs(self):
+        for change in (dict(tier="unknown"),dict(difficulty={}),dict(difficulty=None),
+                       dict(difficulty=dict(self.stage["difficulty"],procedure_ready="true"))):
+            put(self.plan/"task_config.json",dict(self.config,stages=[dict(self.stage,**change)]))
+            self.cli("plan",self.plan,"--confirmed",fail=True)
+        for models in ({"low":"X\nY"},{"lower":"L"}):
+            put(self.plan/"task_config.json",dict(self.config,models=models))
+            self.cli("plan",self.plan,"--confirmed",fail=True)
+        self.stage.pop("difficulty")
+        put(self.plan/"task_config.json",self.config)
+        self.cli("recommend",self.plan,fail=True)
+        self.assertFalse((self.plan/"launch.txt").exists())
+
+    def test_mixed_tier_batch(self):
+        self.config["stages"].append(dict(self.stage,id="S02",tier="normal",
+                                          outputs=["outputs/demo_01/next.csv"]))
+        put(self.plan/"task_config.json",self.config)
+        self.cli("plan",self.plan,"--confirmed",fail=True)
+        self.assertEqual(read(self.plan/"task_config.json")["stages"][0]["tier"],"auto")
+
+    def test_low_retry_consult(self):
+        self.init()
+        self.claim()
+        args = ("issue","--type","error","--reason","工程错误","--writers-stopped")
+        s = self.act(*args)
+        self.assertEqual((s["action"],s["tier"]),("resume","low"))
+        self.claim(3)
+        s = self.act(*args)
+        self.assertEqual((s["action"],s["role"],s["tier"]),("escalate","consult","high"))
+
     def test_single_entry(self):
         z=self.p/"demo.zip"
         msg=self.launch("--zip",z,"--target-root","REMOTE_ROOT","--target-package","REMOTE_FILE")

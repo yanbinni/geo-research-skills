@@ -13,7 +13,7 @@ from pathlib import Path
 from bridge import (TEMPLATES, digest, inspect_zip, now, pack, profile, public,
                     read, require, save, under, within)
 from workflow import (append_stage, changes, check_disclosure_time, claim, commit, current, init_run, load, mutex,
-                      owned, prepare, root_of, settle, validate, verify)
+                      owned, prepare, root_of, settle, tier_preview, validate, verify)
 
 
 def run_child(run,token,command):
@@ -138,7 +138,9 @@ def continuation(run):
 def parse():
     parser=argparse.ArgumentParser(description=__doc__)
     cmds=parser.add_subparsers(dest="cmd",required=True)
-    parser.add_argument("--version",action="version",version="dot-staged-delegation 1.1.0")
+    parser.add_argument("--version",action="version",version="dot-staged-delegation 1.2.0")
+    p=cmds.add_parser("recommend",help="只读预览各阶段的推荐档位、理由和选定档位")
+    p.add_argument("folder",type=Path)
     p=cmds.add_parser("continuation",help="只读汇总已验收资产、未验收断点和旧路径冲突")
     p.add_argument("run",type=Path)
     p=cmds.add_parser("profile",help="只读扫描指定根目录并生成工作区档案")
@@ -221,6 +223,8 @@ def main(a):
         for name in ("TASK_SPEC.md","task_config.json","confirmation.md","paths.json"):
             shutil.copyfile(TEMPLATES/name,a.folder/name)
         return str(a.folder)
+    if cmd=="recommend":
+        return tier_preview(read(a.folder/"task_config.json"))
     if cmd=="plan":
         return prepare(a.folder,a.confirmed,a.zip,a.target_root,a.target_package,a.manual)
     if cmd=="continuation":

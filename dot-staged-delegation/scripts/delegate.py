@@ -138,7 +138,7 @@ def continuation(run):
 def parse():
     parser=argparse.ArgumentParser(description=__doc__)
     cmds=parser.add_subparsers(dest="cmd",required=True)
-    parser.add_argument("--version",action="version",version="dot-staged-delegation 1.2.0")
+    parser.add_argument("--version",action="version",version="dot-staged-delegation 1.2.1")
     p=cmds.add_parser("recommend",help="只读预览各阶段的推荐档位、理由和选定档位")
     p.add_argument("folder",type=Path)
     p=cmds.add_parser("continuation",help="只读汇总已验收资产、未验收断点和旧路径冲突")

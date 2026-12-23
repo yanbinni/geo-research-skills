@@ -1,4 +1,4 @@
 interface:
   display_name: "多阶段持续委派"
   short_description: "规划单机或跨机多阶段任务，按授权探索、验收，交由 dot 巡检接力并回传成果"
-  default_prompt: "请用 $dot-staged-delegation 把刚才讨论的目标整理成委派概览，按难度推荐各阶段的低、中、高档并说明理由，先让我确认范围和验收条件。"
+  default_prompt: "请用 $dot-staged-delegation 评估刚才讨论的目标是否适合委派，可以建议本轮不派。适合时请给出委派概览，按难度推荐各阶段的低、中、高档并说明理由，先让我确认范围和验收条件。"

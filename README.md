@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | **litsearch** | [litsearch](litsearch/) | 多源英文学术文献检索、旧库增量比对、补摘要、分级筛选与 Zotero 导出 | 核心常用（v1.1.0，35 项离线测试通过；离线增量与导出功能待实战优化） |
 | **geo-scientific-figures** | [geo-scientific-figures](geo-scientific-figures/) | 地理、遥感与地学统计出版级 Python 静态制图（PNG / 按需纯矢量与混合 SVG） | 核心常用（2026-12-19 增量版，8 组回测通过；新增功能待实战优化） |
-| **dot-staged-delegation** | [dot-staged-delegation](dot-staged-delegation/) | 单机/跨机多阶段持续委派与 dot 巡检接力（按难度推荐低、中、高档、启动引导、外发授权边界、有界自治探索、独立复核与断点恢复） | 试用中（v1.2.0，34 项离线测试通过，三档实际派发待验证） |
+| **dot-staged-delegation** | [dot-staged-delegation](dot-staged-delegation/) | 单机/跨机多阶段持续委派与 dot 巡检接力（按难度推荐低、中、高档、启动引导、外发授权边界、有界自治探索、独立复核与断点恢复） | 试用中（v1.2.1，34 项离线测试通过，三档实际派发待验证） |
 
 ## 技能简介
 
@@ -37,11 +37,21 @@
 
 ### 3. [dot-staged-delegation](dot-staged-delegation/) — 多阶段持续委派与巡检接力
 
-> **dot-staged-delegation v1.2.0 · 试用中**  
+> **dot-staged-delegation v1.2.1 · 试用中**  
 > 把多阶段任务交给执行 Agent 分批完成，由 dot 定时检查进度并接力。适合无人值守的首批可用一段启动指令。需要人工操作或向外部服务提交数据时，计划会标明接手阶段和数据范围。任务中断后，可先核对已验收成果与断点，再决定如何继续。自动接力依赖客户端的排程、新建对话和权限能力。
 
 面向单机或跨设备长任务（科研探索、数据工程、批处理、软件优化等）的无人值守多阶段委派编排技能；普通科研讨论、即时编码或一般文件整理无需启用。
 
+> [!TIP]
+> **今晚没任务，也可以安心睡觉**
+>
+> 我做这个工具，原本是想把白天已经想清楚的工作交给电脑，睡醒就能接着往下做。后来我发现，有时一看额度还剩不少，就开始琢磨“今晚还能派点什么？”第二天多了几份有意思的分析，每份都得读、得判断，反倒容易忘了昨天的研究思路走到了哪儿。
+>
+> 睡前不妨问问自己，**如果看不到剩余额度，我还会想做这件事吗？**
+>
+> 真有个问题让你好奇，就放心去探索。要是想了一圈也没什么需要交出去的，今晚就让额度闲着吧。明早能顺着自己的思路继续做研究，也很好。
+
+- **按需委派（v1.2.1）**。选题时可以建议本轮不派。确认页简述成果能推进哪一步、还需要你判断什么。交接时先看结果的影响、建议的下一步和可以晚点读的材料。暂缓的问题留在已有记录里，明确想做的探索仍可照常安排。
 - **按阶段推荐推理档位（v1.2.0）**。规划助手根据现有流程、验收标准和关键判断给出建议，并在确认页说明理由。例如，按固定标准批量复跑脚本推荐低档（`low`），首次编写处理程序推荐中档（`normal`），自主探索和判断关键结论推荐高档（`high`）。数据量和耗时不单独决定档位。独立复核和会诊使用高档。
 - **预览与调整**。规划助手填写每个阶段的 `difficulty`，用 `python -B scripts/delegate.py recommend <计划目录>` 只读预览。用户可指定执行档位，确认计划后 `plan` 将 `auto` 固定为选定档位。旧计划的 `normal` 仍为中档。跨机使用三档计划时，请先核对两端版本和可用模型。详见[推荐规则](dot-staged-delegation/references/planning.md#按难度推荐档位)。
 - **自然对话进入与启动引导（v1.1.0 新增）**：根据当前步骤自动进入盘点、规划、执行、验收或续跑流程；正式派发前先展示简短确认页。`plan` 在计划目录生成包外 `launch.txt`（双端模式附最终 ZIP 的 SHA-256）：首批适合无人执行时优先只发给 dot；首批需在场、涉及外发、权限未知或指定 `--manual` 时生成两段启动文本。初始化默认宽限 10 分钟，首次领取前禁止重复派发，超时在下一次有效检查告警。
@@ -50,7 +60,7 @@
 - **零第三方依赖的状态机 CLI 与机械化 dot 调度**：配套仅需 Python 3.9+ 标准库的 [scripts/delegate.py](dot-staged-delegation/scripts/delegate.py)（含 `continuation`、`profile`、`unpack`、`draft`、`recommend`、`plan`、`init`、`status`、`publish`、`claim`、`beat`、`verify`、`issue`、`recover`、`extend`、`handover`、`deliver`、`run` 等子命令），以独占执行锁防重复写入，输出原子更新的 `STATUS.json`、`PROGRESS.md`（≤80 行）与 `heartbeat.log`；**执行端独立脚本写状态，dot 只读并严格执行六种动作**（`wait` / `dispatch_next` / `resume` / `escalate` / `pause_human` / `finish`）。
 - **B/C 分级自治、三类验收与负结果保护**：默认串行、**B 平衡型**（工程自修 + 预授权备选），按需对指定阶段开放 **C 探索型**（在基线、预算与核心约束内通过 `extend` 动态追加可选试验）；验收显式区分完整性与正确性、质量与合理性、不可突破约束，高影响修订强制写入 `decisions/` 五要素留痕，支持关键阶段另开新对话做只读独立复核，并把执行完成、验收通过、结果方向（支持如实交付 `negative_result`）与是否达成预期目标分开记录。
 - **通知、时间红线与跳检解耦（沿用 v1.0.1）**：支持带明确时区的 `heavy_stop` / `stop` / `close` 截止控制与断线容错；建排程前先确认完成与异常邮件通知，运行中追加通知尽量独立处理不惊动原排程，并将**调度端跳检/触发冲突、执行端确认失联、阶段执行故障**三层解耦（跳检不计离线，不消耗重试预算）。
-- **验证边界**。v1.2.0 已通过结构检查和 34 项离线回归测试。脚本记录计划档位，实际模型由客户端选择。三档真实派发、额度节省和跨对话外发审批仍待实测。
+- **验证边界**。v1.2.1 已通过结构检查和 34 项离线回归测试。选题建议由规划助手给出，实际使用效果待验证。脚本记录计划档位，实际模型由客户端选择。三档真实派发、额度节省和跨对话外发审批仍待实测。
 - **详细说明与测试**：见 [dot-staged-delegation/SKILL.md](dot-staged-delegation/SKILL.md)、`references/` 下 [规划与授权](dot-staged-delegation/references/planning.md)、[执行与调度](dot-staged-delegation/references/execution.md)、[验收与探索](dot-staged-delegation/references/validation.md)、[工作区与文件交接](dot-staged-delegation/references/transfer.md)，以及根目录离线黑盒测试脚本 [check_dot_delegation.py](check_dot_delegation.py)。
 
 ## 快速安装与自检
@@ -77,7 +87,7 @@ python -B -m unittest discover -s tests -v
 
 把下面这句话发给 Codex：
 
-> 请从 https://github.com/yanbinni/geo-research-skills 的 `dot-staged-delegation` 子目录安装技能。安装后请在技能目录运行 `python -B scripts/delegate.py --version`（预期输出 `dot-staged-delegation 1.2.0`）和 `python -B scripts/delegate.py --help` 确认版本与 Python 3.9+ 标准库 CLI 可用，且保留本机已有的个人设置。
+> 请从 https://github.com/yanbinni/geo-research-skills 的 `dot-staged-delegation` 子目录安装技能。安装后请在技能目录运行 `python -B scripts/delegate.py --version`（预期输出 `dot-staged-delegation 1.2.1`）和 `python -B scripts/delegate.py --help` 确认版本与 Python 3.9+ 标准库 CLI 可用，且保留本机已有的个人设置。
 
 如需在本地克隆整个仓库后运行全量离线黑盒回归测试（34 项，仅需 Python 3.9+ 标准库，所有产物自动留在临时目录），在仓库根目录执行：
 
@@ -95,6 +105,7 @@ python -B check_dot_delegation.py
   - `dot-staged-delegation`：
     - `v1.0.1`（2026-12-20）：首发单双端统一流程、状态机 CLI、B/C 分级自治、通知确认及调度跳检/失联/执行故障三层解耦。
     - `v1.1.0`（2026-12-21）：新增包外 `launch.txt` 与首轮去重宽限、逐阶段 `access`/`attended` 无人值守规划、`disclosure` 外发声明与 `claim --access-checked` 授权边界、本机能力记录外置（`capabilities.example.json`）以及只读 `continuation` 中断恢复。
+    - `v1.2.1`（2026-12-23）调整选题提示、确认页和交接摘要，允许建议本轮不派。调度逻辑与计划格式保持不变。
     - `v1.2.0`（2026-12-23）新增按阶段推荐低、中、高三档、`recommend` 只读预览和计划档位记录，保留用户指定档位。
   - 其余覆盖科研思考、文献选读、地理数据核验与学术写作的技能目前在本地实测优化中，成熟后陆续同步。
 - **历史版本致谢**：本仓库早期曾包含一个基于 [ChenLiu-1996/figures4papers](https://github.com/ChenLiu-1996/figures4papers) 改写的科研制图技能备份（原 `scientific-figure-making`），特此向原作者致谢。现已针对地理与遥感领域全面独立重构为 [geo-scientific-figures](geo-scientific-figures/)，并已将旧版归档目录移除。
